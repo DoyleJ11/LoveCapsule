@@ -1,3 +1,4 @@
+import type { AdventureResults } from './adventure';
 import type { Database as Generated } from './supabase.generated';
 import type {
   AnnualEvent,
@@ -14,7 +15,7 @@ import type { DeletionReceipt } from '../features/account/deletion';
 import type { SaveReceipt } from '../features/entries/save-workflow';
 // PostgreSQL jsonb has no structural schema. These domain contracts are verified
 // by the SQL integration suite; table columns/arguments remain generated.
-type Results = {
+type Results = AdventureResults & {
   open_annual_event: AnnualEvent;
   read_annual_event: AnnualEvent;
   claim_reveal_occurrence: { occurrence_id: string; entry: Entry | null };

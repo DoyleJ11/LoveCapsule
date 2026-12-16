@@ -18,7 +18,8 @@
     "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test",
     "prepare": "husky",
     "routes:generate": "node scripts/generate-routes.cjs",
-    "test:edge": "deno check supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts && deno test supabase/functions/maintenance/tests",
+    "test:provision": "node --test scripts/provision-anniversary.test.cjs",
+    "test:edge": "deno check supabase/functions/adventure-media/index.ts supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts && deno test supabase/functions/maintenance/tests supabase/functions/adventure-media",
     "types:database": "python3 scripts/generate_database_types.py"
   },
   "lint-staged": {

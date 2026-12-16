@@ -1,0 +1,527 @@
+"""Phase 1. Real roles and concurrent sessions on the disposable PostgreSQL fixture only."""
+import concurrent.futures
+import json
+import unittest
+import uuid
+
+import reveal_guardrails as fixture
+from reveal_guardrails import A, B, C, COUPLE, sql
+
+EVENT, LIVE, PREVIEW, SECOND = [str(uuid.uuid4()) for _ in range(4)]
+PINS = ['white-rock', 'head-spa', 'granville', 'art-gallery', 'robson', 'dinner']
+W, SPA, HUNT, GALLERY, ROBSON, DINNER = PINS
+RELEASE = '2026-12-20T07:00:00Z'
+EARLY = '2026-12-20T06:59:59Z'
+DUE = '2026-12-21T03:15:00Z'
+TARGET = dict(eventId=EVENT, runId=PREVIEW, coupleId=COUPLE, participantId=A, organizerId=B)
+SHA = '1' * 64
+
+
+def clock(instant):
+    sql(f"""CREATE OR REPLACE FUNCTION public.adventure_now() RETURNS timestamptz
+      LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT '{instant}'::timestamptz $$""")
+
+
+def literal(value):
+    if value is None:
+        return 'NULL'
+    if isinstance(value, dict):
+        value = json.dumps(value)
+    if isinstance(value, list):
+        value = '{' + ','.join(value) + '}'
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def rpc(name, *args, user=A, ok=True):
+    query = 'SELECT adventure_' + name + '(' + ','.join(map(literal, args)) + ')'
+    result = sql(query, user, ok)
+    return json.loads(result) if ok else result
+
+
+def mode(run):
+    return 'live' if run == LIVE else 'preview'
+
+
+def status(chapter=None, run=LIVE, **opts):
+    return rpc('status', run, mode(run), chapter, **opts)
+
+
+def state(chapter=W, run=LIVE, **opts):
+    return status(chapter, run, **opts)['chapters'][chapter]
+
+
+def visit(action, chapter=None, key=None, value=None, sample=None, run=LIVE, **opts):
+    return rpc('visit', run, mode(run), action, chapter, key, value, sample, **opts)
+
+
+def override(action, chapter=None, confirm=False, repair=None, run=LIVE, request=None, user=B, **opts):
+    return rpc('override', run, mode(run), request or uuid.uuid4(), action, 'recovery',
+               chapter, confirm, repair, user=user, **opts)
+
+
+def sample(at=RELEASE, **kwargs):
+    return dict(dict(lat=1, lng=2, accuracy=4, capturedAt=at), **kwargs)
+
+
+def database_state(run=LIVE):
+    return sql(f"SELECT to_jsonb(r) FROM adventure_runs r WHERE id='{run}'")
+
+
+def object_for(asset, size=123):
+    sql(f"""INSERT INTO storage.objects(bucket_id,name,metadata)
+      SELECT 'anniversary-media',object_key,jsonb_build_object('size',{size},'mimetype',mime)
+      FROM adventure_media WHERE id='{asset}'""")
+
+
+def prepare(request=None, previous=None, version=None, run=LIVE, size=123, **opts):
+    return rpc('prepare_photo', run, mode(run), request or uuid.uuid4(), W, 'memory',
+               size, SHA, previous, version, **opts)
+
+
+def seed(step, target=TARGET, digest=SHA, content=None, ok=True):
+    args = ','.join(map(literal, [step, target, 2, digest, 'v01', SHA, 123, content]))
+    out = sql(f"SET ROLE service_role; SELECT adventure_seed({args})", ok=ok)
+    return json.loads(out) if ok else out
+
+
+class Adventure(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        sql("""CREATE OR REPLACE FUNCTION public.adventure_now() RETURNS timestamptz
+          LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT now() $$""")
+
+    def setUp(self):
+        fixture.RevealGuardrails().setUp()
+        clock(RELEASE)
+        chapters = {}
+        assets = []
+        for i, k in enumerate(PINS, 1):
+            ch = dict(order=i, bonus=k == SPA, location=dict(lat=1, lng=2, radiusM=110), message='private')
+            for kind in (['original', 'video'] if k == ROBSON else [] if k == SPA else ['video']):
+                asset = str(uuid.uuid4())
+                mime = 'video/mp4' if kind == 'video' else 'image/jpeg'
+                ch[kind] = dict(id=asset, sender='concealed') if kind == 'video' else asset
+                assets.append(f"('{asset}','{EVENT}',1,'{k}','{k}-{kind}','{kind}','{mime}',123,'{SHA}','current')")
+            chapters[k] = ch
+        chapters[W]['questions'] = [dict(id=str(i), text='Pick', correct='x', explanation='reason',
+                                    options=[dict(id=x, text=x) for x in ('x', 'y')]) for i in range(3)]
+        chapters[HUNT]['prompts'] = [dict(id=k, text='prompt') for k in ['silos','reminder','future-home','treat']]
+        self.chapters = chapters
+        self.video = chapters[W]['video']['id']
+        content = dict(intro='start', chapters=chapters)
+        sql(f"""INSERT INTO adventure_events(id,couple_id,participant_id,organizer_id,published)
+          VALUES('{EVENT}','{COUPLE}','{A}','{B}',true);
+          INSERT INTO adventure_revisions VALUES('{EVENT}',1,false,'{SHA}',NULL),('{EVENT}',2,true,NULL,NULL);
+          INSERT INTO adventure_media(id,event_id,revision,chapter,slot,kind,mime,bytes,sha256,status)
+            VALUES {','.join(assets)};
+          UPDATE adventure_revisions SET content={literal(content)} WHERE revision=1;
+          INSERT INTO adventure_runs(id,event_id,revision,mode) VALUES
+            ('{LIVE}','{EVENT}',1,'live'),('{PREVIEW}','{EVENT}',2,'preview'),('{SECOND}','{EVENT}',1,'preview')""")
+
+    def test_roles_catalog_and_private_storage(self):
+        self.assertEqual(rpc('list', user=C), [])
+        for table in ['events','runs','overrides','media','revisions']:
+            for query in ['SELECT * FROM', 'DELETE FROM', 'INSERT INTO']:
+                suffix = ' DEFAULT VALUES' if query == 'INSERT INTO' else ''
+                sql(f"{query} adventure_{table}{suffix}", A, ok=False)
+            self.assertEqual(sql(f"SELECT relrowsecurity FROM pg_class WHERE oid='adventure_{table}'::regclass"), 't')
+        self.assertEqual(sql("""SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace
+          AND starts_with(proname,'adventure_') AND (has_function_privilege('anon',oid,'execute')
+          OR NOT coalesce(proconfig @> ARRAY['search_path=pg_catalog'],false)
+          OR (has_function_privilege('authenticated',oid,'execute') AND proname NOT IN
+            ('adventure_list','adventure_visit','adventure_status','adventure_override','adventure_prepare_photo',
+             'adventure_asset','adventure_commit_photo','adventure_edit_photo')))"""), '0')
+        sql('SET ROLE anon; SELECT adventure_list()', ok=False)
+        sql('UPDATE adventure_events SET published=false', A, ok=False)
+        sql("UPDATE adventure_runs SET state='{}'", B, ok=False)
+        sql("SELECT adventure_sweep()", B, ok=False)
+        status(user=C, ok=False)
+        visit('begin', user=B, ok=False)
+        override('enable_now', confirm=True, user=A, ok=False)
+        override('disable_gps', user=C, ok=False)
+        sql("UPDATE adventure_events SET organizer_enabled=false")
+        override('disable_gps', ok=False)
+        status(run=SECOND, user=B, ok=False)
+        visit('begin')
+        object_for(self.video)
+        sql("INSERT INTO storage.objects(bucket_id,name) VALUES('anniversary-media','fake')", A, ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='anniversary-media'", A), '0')
+        sql("DELETE FROM storage.objects WHERE bucket_id='anniversary-media'", A)
+        self.assertEqual(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='anniversary-media'"), '1')
+
+    def test_pinned_and_disabled(self):
+        for query in [f"UPDATE adventure_runs SET mode='preview' WHERE id='{LIVE}'",
+                      "UPDATE adventure_events SET participant_id=gen_random_uuid()",
+                      "UPDATE adventure_revisions SET content='{}' WHERE revision=1",
+                      "UPDATE adventure_revisions SET preview_only=false WHERE revision=2"]:
+            sql(query, ok=False)
+        for update in ['published=false', 'published=true,disabled=true']:
+            sql('UPDATE adventure_events SET ' + update)
+            self.assertEqual(rpc('list'), [])
+            status(ok=False)
+            override('enable_now', confirm=True, ok=False)
+            rpc('asset', LIVE, 'live', self.video, ok=False)
+
+    def test_release_boundaries_and_no_hidden_overrides(self):
+        clock(EARLY)
+        self.assertEqual(rpc('list'), [])
+        self.assertEqual(status(), {'available': False})
+        before = database_state()
+        for action, pin in [('reveal', W), ('reveal', DINNER), ('finale', DINNER), ('unlock_all', None),
+                            ('disable_gps', None), ('location', DINNER), ('skip', W), ('complete_activity', W),
+                            ('complete', W), ('repair', DINNER)]:
+            override(action, pin, True, ['location'] if action=='repair' else None, ok=False)
+        override('enable_now', ok=False)
+        visit('begin', ok=False)
+        rpc('asset', LIVE, 'live', self.video, ok=False)
+        self.assertEqual(database_state(), before)
+        self.assertEqual(sql('SELECT count(*) FROM adventure_overrides'), '0')
+        clock(RELEASE)
+        self.assertTrue(status()['available'])
+        self.assertNotIn('chapters', status())
+        clock('2026-12-20T07:00:01Z')
+        self.assertEqual(len(rpc('list')), 1)
+
+    def test_explicit_date_bypass_does_not_grant_finale(self):
+        clock(EARLY)
+        override('enable_now', confirm=True)
+        visit('begin')
+        override('disable_gps')
+        visit('arrive', W)
+        self.assertEqual(state()['location']['source'], 'bypass')
+        visit('arrive', DINNER, ok=False)
+        override('complete', DINNER)
+        override('repair', DINNER, repair=['skip','complete'])
+        override('location', DINNER, ok=False)
+        override('repair', DINNER, repair=['location'], ok=False)
+        override('reveal', DINNER, ok=False)
+        override('finale', DINNER, ok=False)
+        self.assertIsNone(state(DINNER)['location'])
+        self.assertIsNone(state(DINNER)['video'])
+        override('finale', DINNER, True)
+        self.assertEqual(state(DINNER)['video']['source'], 'finale_override')
+        self.assertFalse(status()['scrapbook'])
+        visit('open', DINNER)
+        self.assertTrue(status()['scrapbook'])
+
+    def test_dinner_time_alone_once_reopen_later(self):
+        visit('begin')
+        clock('2026-12-21T03:14:59Z')
+        self.assertFalse(state(DINNER)['canDone'])
+        visit('open', DINNER, ok=False)
+        clock(DUE)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            versions = list(pool.map(lambda _: status()['version'], range(4)))
+        self.assertEqual(len(set(versions)),1)
+        self.assertEqual(state(DINNER)['video']['source'],'time')
+        visit('done', DINNER)
+        self.assertFalse(status()['scrapbook'])
+        self.assertIsNone(state()['completion'])
+        clock('2027-02-01T01:00:00Z')
+        visit('open', DINNER)
+        self.assertTrue(status()['scrapbook'])
+        clock(RELEASE)
+        self.assertEqual(state(DINNER)['video']['at'], '2026-12-21T03:15:00+00:00')
+
+    def test_gps_and_arrival_survives_time(self):
+        visit('begin')
+        for bad in [None, {}, sample(lat=91), sample(lng=123), sample(accuracy=-1), sample(accuracy=120),
+                    sample('2026-12-20T06:57:59Z'), sample('2026-12-20T07:00:01Z'), sample(lat='NaN')]:
+            visit('arrive', DINNER, sample=bad, ok=False)
+        visit('arrive', DINNER, sample=sample('2026-12-20T06:58:00Z'))
+        self.assertEqual(state(DINNER)['video']['source'],'arrival')
+        self.assertNotIn('capturedAt', database_state())
+        clock(DUE)
+        self.assertEqual(state(DINNER)['video']['source'],'arrival')
+        self.assertIsNone(state(DINNER)['completion'])
+        self.assertIsNone(state()['location'])
+
+    def test_quiz_feedback_completion_and_concurrent_saves(self):
+        visit('begin')
+        self.assertNotIn('concealed', str(status(W)))
+        visit('answer', W, '0','y',ok=False)
+        visit('arrive', W, sample=sample())
+        self.assertNotIn('explanation', str(state()))
+        visit('answer', W, '0','bad',ok=False)
+        visit('answer', W, 'missing','y',ok=False)
+        visit('answer', W, '0','y')
+        self.assertEqual(state()['questions'][0]['explanation'], 'reason')
+        self.assertNotIn('correct',state()['questions'][1])
+        visit('answer', W, '0','x',ok=False)
+        visit('done', W, ok=False)
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            jobs = [pool.submit(visit,'answer',W,k,'y') for k in ['1','2']]
+            jobs.append(pool.submit(override,'disable_gps'))
+            for f in jobs:
+                f.result()
+        self.assertTrue(state()['canDone'])
+        self.assertEqual(state()['responses'], {'0':'y','1':'y','2':'y'})
+        self.assertNotIn('concealed',str(status(W)))
+        rpc('asset', LIVE, 'live', self.video, ok=False)
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            jobs = [pool.submit(visit,'done',W),pool.submit(override,'complete',W),pool.submit(override,'skip',W)]
+            for f in jobs:
+                f.result()
+        self.assertEqual(state()['activity'],'completed')
+        self.assertEqual(len(state()['responses']),3)
+        self.assertIsNotNone(state()['completion'])
+        self.assertEqual(visit('open', W), visit('open', W))
+        self.assertIn('concealed',str(state()))
+        self.assertNotIn('concealed',str(status()))
+        self.assertNotIn('responses',str(status(W,user=B)))
+        self.assertTrue(rpc('asset',LIVE,'live',self.video)['path'].startswith('a/'))
+        sql('UPDATE adventure_events SET disabled=true')
+        rpc('asset', LIVE, 'live', self.video, ok=False)
+
+    def test_all_activity_rules_and_original(self):
+        visit('begin')
+        override('disable_gps')
+        asset = self.chapters[ROBSON]['original']
+        rpc('asset',LIVE,'live',asset,ok=False)
+        for k in [HUNT, SPA, GALLERY, ROBSON]:
+            visit('arrive', k)
+            visit('done', k, ok=False)
+            if k == HUNT:
+                visit('answer', k, 'unknown','manual',ok=False)
+                for entry in self.chapters[k]['prompts']:
+                    self.assertFalse(state(k)['canDone'])
+                    visit('answer',k,entry['id'],'manual')
+            else:
+                visit('answer', k, 'visit','finish' if k==SPA else 'manual')
+            self.assertTrue(state(k)['canDone'])
+            self.assertEqual(state(k)['canOpen'],k!=SPA)
+            visit('done', k)
+            self.assertEqual(state(k)['completion']['source'],'participant')
+        rpc('asset',LIVE,'live',asset)
+        self.assertIsNone(state()['completion'])
+
+    def test_recovery_axes_and_retry_receipts(self):
+        visit('begin')
+        override('reveal', SPA, ok=False)
+        override('finale', W, True, ok=False)
+        override('complete', 'bogus', ok=False)
+        override('unlock_all', ok=False)
+        for patch in [[],['video'],['skip','complete_activity'],['location','location'],['delete']]:
+            override('repair', W, repair=patch, ok=False)
+        override('complete', ROBSON)
+        self.assertIsNone(state(ROBSON)['video'])
+        self.assertIsNone(state(ROBSON)['location'])
+        override('skip', GALLERY)
+        self.assertIsNone(state(GALLERY)['video'])
+        self.assertEqual(override('location', GALLERY)['changes'], {GALLERY:dict(location=True)})
+        self.assertEqual(state(GALLERY)['video']['source'],'activity')
+        override('reveal', HUNT)
+        visit('open', HUNT)
+        self.assertIsNone(state(HUNT)['location'])
+        self.assertEqual(state(HUNT)['activity'],'not_started')
+        self.assertIsNone(state(HUNT)['completion'])
+        override('repair', DINNER, True, ['location'])
+        self.assertEqual(state(DINNER)['video']['source'],'arrival')
+        override('location', W)
+        visit('answer', W,'0','y')
+        pending = prepare()
+        override('complete_activity', W)
+        req = uuid.uuid4()
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda _: override('unlock_all',confirm=True,request=req), range(3)))
+        self.assertEqual(results[0],results[2])
+        override('disable_gps',request=req,ok=False)
+        self.assertEqual(sql(f"SELECT count(*) FROM adventure_overrides WHERE request_id='{req}'"), '1')
+        self.assertEqual(state()['responses'],{'0':'y'})
+        self.assertEqual(state()['photos'][0]['id'],pending['id'])
+        self.assertEqual(state()['activityStamp']['source'],'manual')
+        self.assertNotIn('responses',sql('SELECT json_agg(a) FROM adventure_overrides a'))
+
+    def test_unlock_all_only_entitles(self):
+        visit('begin')
+        override('unlock_all',confirm=True)
+        for k,ch in status()['chapters'].items():
+            self.assertEqual(ch['canOpen'],k!=SPA)
+            self.assertIsNone(ch['location'])
+            self.assertIsNone(ch['openedAt'])
+            self.assertIsNone(ch['completion'])
+            self.assertEqual(ch['activity'],'not_started')
+        self.assertEqual(sql('SELECT count(*) FROM checkpoint_reveals'),'0')
+
+    def test_preview_reset_isolation_and_replay(self):
+        visit('begin')
+        live = database_state()
+        override('reset_preview', confirm=True, ok=False)
+        rpc('override',LIVE,'preview',uuid.uuid4(),'reset_preview','rehearsal',None,True,user=B,ok=False)
+        status(run=SECOND,ok=False)
+        override('reset_preview',confirm=True,run=SECOND,user=A,ok=False)
+        visit('begin', run=SECOND,user=B)
+        override('location',W,run=SECOND)
+        photo = prepare(run=SECOND,user=B)['id']
+        rpc('asset',LIVE,'live',photo,True,ok=False)
+        req = uuid.uuid4()
+        result = override('reset_preview',confirm=True,run=SECOND,request=req)
+        self.assertEqual(result,override('reset_preview',confirm=True,run=SECOND,request=req))
+        status(run=SECOND,user=B,ok=False)
+        rpc('asset',SECOND,'preview',photo,True,user=B,ok=False)
+        self.assertIsNone(status(run=result['changes']['newPreview'],user=B)['beganAt'])
+        self.assertEqual(sql(f"SELECT status FROM adventure_media WHERE id='{photo}'"),'retired')
+        self.assertEqual(live,database_state())
+        self.assertEqual(sql("SELECT count(*) FROM maintenance_jobs WHERE kind='push'"),'0')
+
+    def test_photo_receipt_replacement_stale_edits_and_reconciliation(self):
+        visit('begin')
+        prepare(ok=False)
+        override('location',W)
+        req = uuid.uuid4()
+        first = prepare(req)
+        asset = first['id']
+        self.assertEqual(first,prepare(req))
+        prepare(req,size=124,ok=False)
+        prepare(size=10485761,ok=False)
+        rpc('asset',LIVE,'live',asset,True)
+        rpc('asset',LIVE,'live',asset,ok=False)
+        rpc('commit_photo',LIVE,'live',asset,ok=False)
+        object_for(asset,size=124)
+        rpc('commit_photo',LIVE,'live',asset,ok=False)
+        sql("""UPDATE storage.objects SET metadata=jsonb_set(metadata,'{size}','123')
+          WHERE bucket_id='anniversary-media'""")
+        self.assertEqual(rpc('commit_photo',LIVE,'live',asset),rpc('commit_photo',LIVE,'live',asset))
+        self.assertEqual(prepare(req)['status'],'current')
+        rpc('asset',LIVE,'live',asset)
+        rpc('asset',LIVE,'live',asset,True,ok=False)
+        stale = prepare(previous=asset,version=0)['id']
+        object_for(stale)
+        rpc('edit_photo',LIVE,'live',asset,0,'caption')
+        rpc('edit_photo',LIVE,'live',asset,0,'caption')
+        rpc('edit_photo',LIVE,'live',asset,0,'old',ok=False)
+        rpc('commit_photo',LIVE,'live',stale,ok=False)
+        replacement = prepare(previous=asset,version=1)['id']
+        rpc('commit_photo',LIVE,'live',replacement,ok=False)
+        rpc('asset',LIVE,'live',asset)
+        object_for(replacement)
+        rpc('commit_photo',LIVE,'live',replacement)
+        self.assertEqual(len(state()['photos']),1)
+        self.assertEqual(state()['photos'][0]['caption'],'caption')
+        rpc('asset',LIVE,'live',asset,ok=False)
+        rpc('edit_photo',LIVE,'live',replacement,0,None,True)
+        self.assertEqual(state()['photos'],[])
+        self.assertEqual(sql("SELECT count(*) FROM maintenance_jobs WHERE payload->>'bucket'='anniversary-media'"),'3')
+
+    def test_unpair_then_account_deletion_and_bucket_qualified_jobs(self):
+        visit('begin')
+        override('location',W)
+        rpc('asset',LIVE,'live',self.video,ok=False)
+        asset = prepare()['id']
+        object_for(asset)
+        rpc('commit_photo',LIVE,'live',asset)
+        path = rpc('asset', LIVE,'live',asset)['path']
+        sql(f"SELECT queue_cleanup('{path}')")
+        sql(f"SELECT request_deletion('{uuid.uuid4()}','unpair','{COUPLE}')",A)
+        self.assertEqual(rpc('list'),[])
+        self.assertEqual(sql('SELECT count(*) FROM adventure_events'),'1')
+        self.assertEqual(sql(f"SELECT adventure_referenced('{path}')"),'t')
+        self.assertEqual(sql("SELECT count(*) FROM maintenance_jobs WHERE payload->>'bucket'='anniversary-media'"),'0')
+        sql(f"INSERT INTO couples(id,partner_1_id,partner_2_id,anniversary_date) VALUES('{COUPLE}','{A}','{B}',CURRENT_DATE)")
+        rpc('asset', LIVE,'live',asset,ok=False)
+        override('disable_gps',ok=False)
+        sql(f"DELETE FROM couples WHERE id='{COUPLE}'",A)
+        req = uuid.uuid4()
+        for _ in range(2):
+            sql(f"SELECT request_deletion('{req}','account','{B}')",B)
+        for t in ('events','runs','media','overrides','revisions'):
+            self.assertEqual(sql(f"SELECT count(*) FROM adventure_{t}"),'0')
+        self.assertEqual(sql(f"""SELECT count(*) FROM deletion_job_links l JOIN maintenance_jobs j ON l.job_id=j.id
+          WHERE l.request_id='{req}' AND payload->>'bucket'='anniversary-media'"""),'7')
+        self.assertEqual(sql(f"SELECT count(*) FROM maintenance_jobs WHERE payload->>'path'='{path}'"),'2')
+        self.assertEqual(sql(f"SELECT adventure_referenced('{path}')"),'f')
+
+    def test_direct_delete_and_expired_intent(self):
+        visit('begin')
+        override('location',W)
+        asset = prepare()['id']
+        object_for(asset)
+        sql("UPDATE adventure_media SET expires_at=now()-interval '1 day' WHERE kind='photo'")
+        rpc('commit_photo',LIVE,'live',asset,ok=False)
+        sql("SET ROLE service_role; SELECT adventure_sweep()")
+        self.assertEqual(sql("SELECT status FROM adventure_media WHERE kind='photo'"),'retired')
+        sql(f"DELETE FROM couples WHERE id='{COUPLE}'",B)
+        self.assertEqual(sql("SELECT detached_at IS NOT NULL FROM adventure_events"),'t')
+        sql(f"DELETE FROM auth.users WHERE id='{A}'")
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media"),'0')
+        self.assertEqual(sql("SELECT count(*) FROM maintenance_jobs WHERE payload->>'bucket'='anniversary-media'"),'7')
+
+    def test_service_slice_reserve_resume_noop_no_live_changes(self):
+        live = database_state()
+        for field in ['eventId','runId','organizerId','participantId','coupleId']:
+            seed('reserve',dict(TARGET,**{field:LIVE}),ok=False)
+        self.assertFalse(seed('plan')['ready'])
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2"),'0')
+        first = seed('reserve')
+        self.assertEqual(first,seed('reserve'))
+        seed('reserve',digest='2'*64,ok=False)
+        draft = dict(intro='intro',chapters={W:self.chapters[W]})
+        seed('commit',content=draft,ok=False)
+        object_for(first['id'])
+        self.assertTrue(seed('plan')['uploaded'])
+        seed('commit',content=dict(intro='intro',chapters={W:dict(self.chapters[W],questions=[])}),ok=False)
+        self.assertTrue(seed('commit',content=draft)['ready'])
+        self.assertTrue(seed('commit',content=draft)['ready'])
+        seed('commit',content=dict(draft,intro='changed'),ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2"),'1')
+        visit('begin',run=PREVIEW,user=B)
+        self.assertEqual(list(status(run=PREVIEW,user=B)['chapters']),[W])
+        self.assertEqual(live,database_state())
+        sql("ALTER TABLE storage.objects DISABLE ROW LEVEL SECURITY")
+        try:
+            seed('plan',ok=False)
+        finally:
+            sql("ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY")
+
+    def test_direct_dinner_confirmation_and_wrong_scope(self):
+        visit('begin')
+        override('location', DINNER, confirm=True)
+        dinner = state(DINNER)
+        self.assertEqual(dinner['location']['source'], 'manual')
+        self.assertEqual(dinner['video']['source'], 'arrival')
+        self.assertIsNone(dinner['completion'])
+        self.assertIsNone(status()['nextBoundary'])
+        sql(f"INSERT INTO adventure_runs(event_id,revision,mode) VALUES('{EVENT}',2,'live')",ok=False)
+        sql(f"UPDATE adventure_runs SET revision=2 WHERE id='{LIVE}'",ok=False)
+        sql("UPDATE storage.buckets SET public=true WHERE id='anniversary-media'",A)
+        self.assertEqual(sql("SELECT public FROM storage.buckets WHERE id='anniversary-media'"),'f')
+        rpc('visit', LIVE, 'preview','begin', user=B, ok=False)
+        rpc('override', SECOND, 'live', uuid.uuid4(),'enable_now','recovery',None,True,user=B,ok=False)
+        rpc('override', SECOND, 'preview', uuid.uuid4(),'reset_preview','recovery',None,True,user=A,ok=False)
+        rpc('override', LIVE, 'live', uuid.uuid4(),'enable_now','private note',None,True,user=B,ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM adventure_overrides"),'1')
+
+    def test_normal_progress_no_regression_after_skip_or_lost_response(self):
+        visit('begin')
+        override('location', W)
+        visit('answer', W, '0', 'y')
+        override('skip', W)
+        self.assertEqual(state()['activity'],'skipped')
+        self.assertEqual(state()['responses'],{'0':'y'})
+        self.assertTrue(state()['canOpen'])
+        self.assertEqual(visit('done', W),visit('done', W))
+        self.assertEqual(visit('answer', W,'0','y'),visit('begin'))
+        self.assertEqual(state()['completion']['source'],'participant')
+        self.assertIsNone(state()['openedAt'])
+        self.assertEqual(sql("SELECT count(*) FROM public.maintenance_jobs WHERE kind='push'"),'0')
+
+    def test_no_seeding_another_mode_or_weakened_bucket_policy(self):
+        for mode_name, full in [('live',True), ('preview',True), ('live',False)]:
+            args = ','.join(map(literal,['reserve', TARGET, 2, SHA, 'v01', SHA, 123, None, mode_name, full]))
+            sql(f"SET ROLE service_role; SELECT adventure_seed({args})",ok=False)
+        self.assertIn('Invalid private import',sql(f"""BEGIN;
+          DROP POLICY adventure_bucket_private ON storage.buckets;
+          SET ROLE service_role; SELECT adventure_seed('plan',{literal(TARGET)},2,'{SHA}','v01','{SHA}',123)""",ok=False))
+        self.assertFalse(seed('plan')['ready'])
+        self.assertEqual(sql('SELECT count(*) FROM adventure_media WHERE revision=2'),'0')
+
+    def test_mismatched_couple_and_unrelated_organizer(self):
+        other = fixture.OTHER
+        # A grant in a different current couple never confers access here.
+        sql(f"INSERT INTO adventure_events(couple_id,participant_id,organizer_id) VALUES('{other}','{fixture.D}','{C}')")
+        override('enable_now',confirm=True,user=C,ok=False)
+        sql(f"UPDATE adventure_events SET organizer_enabled=false WHERE id='{EVENT}'")
+        self.assertEqual(rpc('list',user=B),[])
+        override('unlock_all',confirm=True,ok=False)
+        visit('begin')
+        self.assertTrue(status()['available'])

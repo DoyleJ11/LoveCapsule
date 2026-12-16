@@ -114,3 +114,23 @@ Deno.test("inactive or rescheduled notices are skipped and payloads never expose
   };
   await handleMaintenance(request(), secret, service);
 });
+Deno.test("private cleanup checks the right bucket and fails closed on other targets", async () => {
+  const path = "a/12345678-abcd-4000-9000-123456789abc";
+  const jobs: Job[] = ["other", "anniversary-media", "entry-media"].map(
+    (bucket) => ({
+      ...job,
+      kind: "cleanup",
+      payload: { path, bucket },
+      dedupe_key: bucket + ":" + path,
+    }),
+  );
+  const { service, calls } = fixture(jobs);
+  const removed: string[] = [];
+  service.referenced = async (_, bucket) => bucket === "entry-media";
+  service.remove = async (p, b) => {
+    removed.push(b + ":" + p);
+  };
+  await handleMaintenance(request(), secret, service);
+  assert(calls[0][1] === "retry");
+  assert(removed.length === 1 && removed[0] === "anniversary-media:" + path);
+});

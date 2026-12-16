@@ -6,6 +6,7 @@ export interface Job {
   ticket_id: string | null;
   dedupe_key: string;
 }
+type Bucket = "entry-media" | "anniversary-media";
 export interface WorkerServices {
   prepare(): Promise<void>;
   claim(): Promise<Job[]>;
@@ -15,8 +16,8 @@ export interface WorkerServices {
     code?: string,
     ticket?: string,
   ): Promise<void>;
-  referenced(path: string): Promise<boolean>;
-  remove(path: string): Promise<void>;
+  referenced(path: string, bucket: Bucket): Promise<boolean>;
+  remove(path: string, bucket: Bucket): Promise<void>;
   deleteUser(id: string): Promise<void>;
   canNotify(job: Job): Promise<boolean>;
   fetch: typeof fetch;
@@ -49,8 +50,15 @@ export async function handleMaintenance(
     for (const job of jobs) {
       try {
         if (job.kind === "cleanup") {
-          if (!await services.referenced(job.payload.path)) {
-            await services.remove(job.payload.path);
+          const { path, bucket = "entry-media" } = job.payload;
+          if (
+            (bucket !== "entry-media" && bucket !== "anniversary-media") ||
+            (bucket === "anniversary-media" &&
+              (!/^a\/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path) ||
+                job.dedupe_key !== bucket + ":" + path))
+          ) throw new Error("Unknown cleanup target");
+          if (!await services.referenced(path, bucket)) {
+            await services.remove(path, bucket);
           }
           await services.finish(job, "done");
         } else if (job.kind === "account") {
