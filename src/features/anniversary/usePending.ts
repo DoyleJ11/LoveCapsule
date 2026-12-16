@@ -1,9 +1,10 @@
+import type { Discovery } from '../../types/adventure';
 import { useEffect, useRef, useState } from 'react';
 import { encryptedStorage } from '../../lib/secure-storage';
 import { Conflict, Denied } from './api';
 
 export type Sync = {
-  run: string;
+  run: Discovery;
   scope: string;
   refresh: (version?: number) => Promise<void>;
   deny: () => void;
@@ -68,7 +69,9 @@ export function usePending<T>(
           !persisted
             ? 'Couldn’t keep a draft. Please try again.'
             : e instanceof Conflict
-              ? 'A different answer was saved in another session. Check it before discarding this draft.'
+              ? kind === 'recovery'
+                ? 'This request conflicts with an earlier one. Refresh and review recent actions.'
+                : 'A different answer was saved in another session. Check it before discarding this draft.'
               : 'Saved on this phone. Server confirmation is still pending.'
         );
         void sync.refresh();

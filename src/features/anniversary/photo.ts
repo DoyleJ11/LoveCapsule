@@ -1,3 +1,4 @@
+import type { Discovery } from '../../types/adventure';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Picker from 'expo-image-picker';
 import { CryptoDigestAlgorithm, digest, randomUUID } from 'expo-crypto';
@@ -51,7 +52,7 @@ export async function capture(scope: string, camera: boolean, previous?: Adventu
   return stage(scope, jpeg, previous);
 }
 
-export async function sendPhoto(run: string, local: LocalPhoto) {
+export async function sendPhoto(run: Discovery, local: LocalPhoto) {
   check(local.file);
   const bytes = await local.file.bytes();
   const hash = await digest(CryptoDigestAlgorithm.SHA256, bytes);

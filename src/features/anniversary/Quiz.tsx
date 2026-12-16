@@ -1,9 +1,7 @@
-import { useState } from 'react';
 import { View } from 'react-native';
-import { randomUUID } from 'expo-crypto';
 import { Button } from '../../components/Button';
 import type { AdventureVisit } from '../../types/adventure';
-import { type Answer, type Recovery, recover, visit } from './api';
+import { type Answer, visit } from './api';
 import { Card, Copy, Heading, styles } from './cards';
 import { type Sync, usePending } from './usePending';
 
@@ -17,7 +15,7 @@ export function Quiz({
   book: boolean;
 }) {
   const draft = usePending<Answer>(sync, 'answer', (answer) =>
-    visit(sync.run, { action: 'answer', answer })
+    visit(sync.run, 'white-rock', { action: 'answer', answer })
   );
   const { questions = [], responses = {} } = chapter;
   const saved = questions.filter((q) => Object.prototype.hasOwnProperty.call(responses, q.id));
@@ -71,58 +69,6 @@ export function Quiz({
               onPress={() => draft.submit({ question: current.id, option: o.id })}
             />
           ))}
-        </View>
-      ) : null}
-    </Card>
-  );
-}
-
-const actions: Record<Recovery, string> = {
-  location: 'Unlock White Rock',
-  skip: 'Skip the quiz',
-  reveal: 'Make video available',
-};
-export function RecoveryPanel({ sync, version }: { sync: Sync; version: number }) {
-  const [expanded, setExpanded] = useState(false);
-  const draft = usePending<{ action: Recovery; request: string }>(
-    sync,
-    'recovery',
-    ({ action, request }) => recover(sync.run, action, request)
-  );
-  return (
-    <Card>
-      <Button
-        title={expanded ? 'Hide preview controls' : 'Preview controls'}
-        icon="wrench"
-        onPress={() => setExpanded(!expanded)}
-      />
-      {expanded ? (
-        <View style={styles.group}>
-          <Copy muted>White Rock · Preview only · Version {version}</Copy>
-          <Copy>
-            Changes appear in every session of this preview. Answers and photos stay intact.
-          </Copy>
-          {draft.error ? <Copy>{draft.error}</Copy> : null}
-          {draft.loading && draft.error ? (
-            <Button title="Retry controls" onPress={draft.retry} />
-          ) : null}
-          {draft.receipt != null ? <Copy>Confirmed at version {draft.receipt}</Copy> : null}
-          {draft.pending ? (
-            <Button
-              title={'Retry · ' + actions[draft.pending.action]}
-              loading={draft.busy}
-              onPress={() => draft.submit(draft.pending!)}
-            />
-          ) : (
-            (Object.keys(actions) as Recovery[]).map((action) => (
-              <Button
-                key={action}
-                title={actions[action]}
-                disabled={draft.loading || draft.busy}
-                onPress={() => draft.submit({ action, request: randomUUID() })}
-              />
-            ))
-          )}
         </View>
       ) : null}
     </Card>

@@ -1,6 +1,17 @@
 import * as Location from 'expo-location';
 import { supabase } from '../../../lib/supabase';
-import { Conflict, Denied, discover, read, visit, recover, upload, sign, editPhoto } from '../api';
+import {
+  Conflict,
+  Denied,
+  dashboard,
+  discover,
+  read,
+  visit,
+  recover,
+  upload,
+  sign,
+  editPhoto,
+} from '../api';
 
 jest.mock('expo-location', () => ({
   Accuracy: { High: 6 },
@@ -10,6 +21,8 @@ jest.mock('expo-location', () => ({
 const rpc = supabase.rpc as jest.Mock;
 const invoke = jest.fn();
 Object.assign(supabase, { functions: { invoke } });
+const preview = { run: 'run', mode: 'preview', organizer: true } as const;
+const live = { run: 'second', mode: 'live', organizer: false } as const;
 const scope = { p_run: 'run', p_mode: 'preview' };
 const result = (data: unknown) => ({ data, error: null });
 const draft = { request: 'op', replaces: 'prior', version: 3 };
@@ -24,26 +37,26 @@ afterAll(() => {
   if (oldUrl === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_URL;
   else process.env.EXPO_PUBLIC_SUPABASE_URL = oldUrl;
 });
-it('discovers only authorized previews and never accepts live, locked or mismatched status', async () => {
+it('allows live participants and organizers, rejects non-organizer previews and mismatched status', async () => {
   const row = { run: 'run', mode: 'preview', organizer: true };
   const excluded = [
     { ...row, mode: 'live' },
     { ...row, organizer: false },
   ];
   rpc.mockResolvedValueOnce(result([...excluded, row]));
-  expect(await discover()).toEqual(['run']);
+  expect(await discover()).toEqual([excluded[0], row]);
   for (const status of [...excluded, { ...row, run: 'other' }, { ...row, available: false }]) {
     rpc.mockResolvedValueOnce(result({ available: true, ...status }));
-    await expect(read('run')).rejects.toBeInstanceOf(Denied);
+    await expect(read(preview)).rejects.toBeInstanceOf(Denied);
   }
   rpc.mockResolvedValueOnce({ data: null, error: { code: '42501' } });
-  await expect(read('run')).rejects.toBeInstanceOf(Denied);
+  await expect(read(preview)).rejects.toBeInstanceOf(Denied);
   expect(invoke).not.toHaveBeenCalled();
 });
 it('checks one selected arrival, refuses bad fixes, and skips permission when GPS is bypassed', async () => {
   const permission = Location.requestForegroundPermissionsAsync as jest.Mock;
   const fix = Location.getCurrentPositionAsync as jest.Mock;
-  const arrive = () => visit('run', { action: 'arrive', radius: 50 });
+  const arrive = () => visit(preview, 'white-rock', { action: 'arrive', radius: 50 });
   permission.mockResolvedValueOnce({ granted: false }).mockResolvedValue({ granted: true });
   await expect(arrive()).rejects.toThrow();
   expect(fix).not.toHaveBeenCalled();
@@ -68,7 +81,7 @@ it('checks one selected arrival, refuses bad fixes, and skips permission when GP
     p_sample: { lat: 1, lng: 2, accuracy: 10, capturedAt: new Date(timestamp).toISOString() },
   });
   permission.mockClear();
-  await visit('run', { action: 'arrive' });
+  await visit(preview, 'white-rock', { action: 'arrive' });
   expect(permission).not.toHaveBeenCalled();
   expect(rpc).toHaveBeenLastCalledWith('adventure_visit', {
     ...scope,
@@ -80,12 +93,13 @@ it.each(['location', 'skip', 'reveal'] as const)(
   'sends %s only to White Rock in the preview',
   async (action) => {
     rpc.mockResolvedValue(result({ version: 5, changes: {} }));
-    await recover('run', action, 'intent');
+    await recover(preview, { action, chapter: 'white-rock', request: 'intent', confirm: true });
     expect(rpc).toHaveBeenCalledWith('adventure_override', {
       ...scope,
       p_action: action,
       p_request: 'intent',
       p_reason: 'rehearsal',
+      p_confirm: true,
       p_chapter: 'white-rock',
     });
   }
@@ -96,8 +110,8 @@ it('sends raw JPEG bytes once and recovers a lost commit via repeat prepare', as
     .mockResolvedValueOnce(result({ ...receipt, status: 'pending' }))
     .mockResolvedValueOnce(result(receipt));
   invoke.mockRejectedValueOnce(new Error('disconnected'));
-  await expect(upload('run', draft, bytes, 'digest')).rejects.toThrow();
-  await expect(upload('run', draft, bytes, 'digest')).resolves.toEqual(receipt);
+  await expect(upload(preview, draft, bytes, 'digest')).rejects.toThrow();
+  await expect(upload(preview, draft, bytes, 'digest')).resolves.toEqual(receipt);
   expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
   expect(rpc).toHaveBeenCalledWith('adventure_prepare_photo', {
     ...scope,
@@ -123,13 +137,13 @@ it('does not accept business errors, a mismatched receipt, expiry or a stale rep
   rpc.mockResolvedValue(result({ id: 'a', status: 'pending' }));
   for (const response of [{ error: 'unavailable' }, { id: 'b', version: 1, committedAt: 'now' }]) {
     invoke.mockResolvedValueOnce(result(response));
-    await expect(upload('run', draft, bytes, 'digest')).rejects.toThrow();
+    await expect(upload(preview, draft, bytes, 'digest')).rejects.toThrow();
   }
   rpc
     .mockResolvedValueOnce(result({ id: 'a', status: 'expired' }))
     .mockResolvedValueOnce({ error: { code: '40001' } });
-  await expect(upload('run', draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
-  await expect(upload('run', draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
+  await expect(upload(preview, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
+  await expect(upload(preview, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 it('checks version and exact photo for caption edits and removal', async () => {
@@ -144,7 +158,7 @@ it('checks version and exact photo for caption edits and removal', async () => {
     committedAt: 'now',
   };
   for (const value of ['caption', null]) {
-    await editPhoto('run', photo, value);
+    await editPhoto(preview, photo, value);
     expect(rpc).toHaveBeenLastCalledWith('adventure_edit_photo', {
       ...scope,
       p_id: 'prior',
@@ -162,14 +176,68 @@ it('renews only from the authorized endpoint and rejects unrelated origins or ov
     { ...valid, expiresIn: 301 },
   ]) {
     invoke.mockResolvedValueOnce(result(v));
-    await expect(sign('run', 'asset')).rejects.toThrow();
+    await expect(sign(preview, 'asset')).rejects.toThrow();
   }
   invoke.mockResolvedValue(result(valid));
-  await sign('run', 'asset');
-  await sign('run', 'asset');
+  await sign(preview, 'asset');
+  await sign(preview, 'asset');
   expect(invoke).toHaveBeenCalledTimes(5);
   expect(invoke).toHaveBeenLastCalledWith(
     'adventure-media?mode=preview&run=run&id=asset',
     expect.objectContaining({ method: 'POST' })
   );
+});
+
+it('binds player writes, signing and the selected chapter to the discovered live run', async () => {
+  rpc.mockResolvedValueOnce(result({ ...live, available: true, version: 1 }));
+  await read(live, 'robson');
+  expect(rpc).toHaveBeenCalledWith('adventure_status', {
+    p_run: 'second',
+    p_mode: 'live',
+    p_chapter: 'robson',
+  });
+  rpc.mockResolvedValue(result({ version: 2 }));
+  await visit(live, 'art-gallery', { action: 'arrive' });
+  expect(rpc).toHaveBeenLastCalledWith('adventure_visit', {
+    p_run: 'second',
+    p_mode: 'live',
+    p_chapter: 'art-gallery',
+    p_action: 'arrive',
+  });
+  await expect(visit(live, 'dinner', { action: 'arrive' })).rejects.toBeInstanceOf(Denied);
+  await expect(
+    visit({ ...live, organizer: true }, undefined, { action: 'begin' })
+  ).rejects.toBeInstanceOf(Denied);
+  expect(rpc).toHaveBeenCalledTimes(2);
+  invoke.mockResolvedValue(result({ url: 'https://example.invalid/test', expiresIn: 300 }));
+  await sign(live, 'clip');
+  expect(invoke).toHaveBeenCalledWith(
+    'adventure-media?mode=live&run=second&id=clip',
+    expect.anything()
+  );
+});
+
+it('cannot read organizer summaries as a participant or send preview reset to live', async () => {
+  const organizer = { ...live, organizer: true };
+  const reset = { action: 'reset_preview', request: 'req', confirm: true } as const;
+  await expect(dashboard(live)).rejects.toBeInstanceOf(Denied);
+  await expect(recover(live, reset)).rejects.toBeInstanceOf(Denied);
+  await expect(recover(organizer, reset)).rejects.toBeInstanceOf(Denied);
+  expect(rpc).not.toHaveBeenCalled();
+  rpc.mockResolvedValueOnce(result(preview));
+  await expect(dashboard(organizer)).rejects.toBeInstanceOf(Denied);
+  rpc.mockResolvedValueOnce(
+    result({ version: 3, changes: { dinner: { location: true, video: true } } })
+  );
+  await recover(organizer, { ...reset, chapter: 'dinner', action: 'repair', repair: ['location'] });
+  expect(rpc).toHaveBeenLastCalledWith('adventure_override', {
+    p_run: 'second',
+    p_mode: 'live',
+    p_action: 'repair',
+    p_chapter: 'dinner',
+    p_confirm: true,
+    p_repair: ['location'],
+    p_request: 'req',
+    p_reason: 'recovery',
+  });
 });

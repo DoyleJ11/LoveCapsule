@@ -786,6 +786,7 @@ export type Database = {
         Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
         Returns: Json;
       };
+      adventure_dashboard: { Args: { p_run: string | null; p_mode: string | null }; Returns: Json };
       adventure_done_allowed: {
         Args: { p_chapter: string | null; p_state: Json | null };
         Returns: boolean;

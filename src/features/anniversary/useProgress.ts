@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
-import { Denied, read, type Status } from './api';
+import { Denied } from './api';
 
-export function useProgress(run: string) {
+type Snapshot = { version: number; now: string; nextBoundary: string | null };
+
+// Each screen is keyed to the discovered owner, mode, run and selected chapter.
+export function useProgress<T extends Snapshot>(load: () => Promise<T>) {
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === 'active');
-  const [status, setStatus] = useState<Status>();
+  const [status, setStatus] = useState<T>();
   const [offline, setOffline] = useState(false);
   const [locked, setLocked] = useState(false);
   const [lastSync, setLastSync] = useState<Date>();
@@ -30,7 +33,7 @@ export function useProgress(run: string) {
       minimum.current = Math.max(minimum.current, version);
       const request = ++ticket.current;
       try {
-        const next = await read(run);
+        const next = await load();
         if (request !== ticket.current || next.version < minimum.current) return;
         minimum.current = next.version;
         setStatus(next);
@@ -43,7 +46,7 @@ export function useProgress(run: string) {
         else setOffline(true);
       }
     },
-    [run, deny]
+    [load, deny]
   );
   useEffect(() => {
     mounted.current = true;
@@ -74,5 +77,14 @@ export function useProgress(run: string) {
       invalidate();
     };
   }, [active, focused, refresh, invalidate]);
+  useEffect(() => {
+    if (!active || !focused || !status?.nextBoundary) return;
+    const delay = Date.parse(status.nextBoundary) - Date.parse(status.now);
+    // Long deadlines are re-evaluated with each foreground poll. Only the
+    // server can actually grant anything when a timer fires.
+    if (!(delay > 0 && delay <= 60000)) return;
+    const timer = setTimeout(() => void refresh(), delay);
+    return () => clearTimeout(timer);
+  }, [active, focused, refresh, status]);
   return { status, offline, locked, lastSync, refresh, deny, focused, active };
 }

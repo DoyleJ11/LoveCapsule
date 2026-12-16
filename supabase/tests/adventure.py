@@ -129,7 +129,7 @@ class Adventure(unittest.TestCase):
           AND starts_with(proname,'adventure_') AND (has_function_privilege('anon',oid,'execute')
           OR NOT coalesce(proconfig @> ARRAY['search_path=pg_catalog'],false)
           OR (has_function_privilege('authenticated',oid,'execute') AND proname NOT IN
-            ('adventure_list','adventure_visit','adventure_status','adventure_override','adventure_prepare_photo',
+            ('adventure_dashboard','adventure_list','adventure_visit','adventure_status','adventure_override','adventure_prepare_photo',
              'adventure_asset','adventure_commit_photo','adventure_edit_photo')))"""), '0')
         sql('SET ROLE anon; SELECT adventure_list()', ok=False)
         sql('UPDATE adventure_events SET published=false', A, ok=False)
@@ -525,3 +525,93 @@ class Adventure(unittest.TestCase):
         override('unlock_all',confirm=True,ok=False)
         visit('begin')
         self.assertTrue(status()['available'])
+
+    def test_dashboard_requires_current_organizer_even_before_release(self):
+        clock(EARLY)
+        for user in (A, C):
+            rpc('dashboard', LIVE, 'live', user=user, ok=False)
+        rpc('dashboard', LIVE, 'preview', user=B, ok=False)
+        rpc('dashboard', PREVIEW, 'preview', user=B, ok=False)
+        before = database_state()
+        locked = rpc('dashboard', LIVE, 'live', user=B)
+        self.assertFalse(locked['available'])
+        self.assertEqual(locked['nextBoundary'], RELEASE.replace('Z','+00:00'))
+        self.assertEqual(locked['event'], EVENT)
+        self.assertEqual(len(locked['chapters']), 6)
+        self.assertEqual(database_state(), before)
+        self.assertEqual(status(), {'available': False})
+        self.assertEqual(rpc('list'), [])
+        sql(f"UPDATE adventure_events SET organizer_enabled=false WHERE id='{EVENT}'")
+        rpc('dashboard', LIVE, 'live', user=B, ok=False)
+        rpc('dashboard', SECOND, 'preview', user=B, ok=False)
+
+    def test_dashboard_readiness_receipts_and_preview_isolation(self):
+        def dashboard(run=LIVE):
+            return rpc('dashboard', run, mode(run), user=B)
+
+        self.assertFalse(dashboard()['chapters'][W]['mediaReady'])
+        object_for(self.video)
+        visit('begin')
+        override('location', W)
+        visit('answer', W, '0', 'x')
+        photo = prepare()
+        for action in ('skip','complete','reveal','skip','complete'):
+            receipt = override(action, W)
+        live = dashboard()
+        row = live['chapters'][W]
+        self.assertTrue(row['location'] and row['video'] and row['completion'] and row['mediaReady'])
+        self.assertFalse(row['opened'])
+        self.assertEqual(row['pending'], 1)
+        self.assertEqual(row['activity'], 'skipped')
+        self.assertIsNone(live['chapters'][SPA]['mediaReady'])
+        self.assertEqual(len(live['recent']), 5)
+        self.assertEqual(live['recent'][0]['version'], receipt['version'])
+        self.assertEqual(live['recent'][0]['changes'], {})
+        self.assertEqual(live['recent'][0]['action'], 'complete')
+        self.assertEqual(live['version'], status()['version'])
+        self.assertEqual(state()['responses'], {'0':'x'})
+        for secret in ('concealed','private',photo['id'],self.video,'caption','responses','questions','pin','object_key'):
+            self.assertNotIn(secret, json.dumps(live))
+        preview = dashboard(SECOND)
+        self.assertEqual(preview['recent'], [])
+        self.assertFalse(preview['chapters'][W]['location'])
+        self.assertEqual(preview['chapters'][W]['pending'], 0)
+        self.assertNotIn('recent', status())
+        clock(DUE)
+        self.assertTrue(dashboard()['chapters'][DINNER]['video'])
+        self.assertIsNone(dashboard()['nextBoundary'])
+
+    def test_only_deliberately_selected_overlapping_pin_unlocks(self):
+        visit('begin')
+        # All six test pins coincide. Only the requested slug can receive this fix.
+        import math
+        outside = sample(lat=1 + math.degrees(110.01 / 6371000))
+        visit('arrive', GALLERY, sample=outside, ok=False)
+        inside = sample(lat=1 + math.degrees(109.99 / 6371000))
+        visit('arrive', ROBSON, sample=inside)
+        for slug, ch in status()['chapters'].items():
+            self.assertEqual(bool(ch['location']), slug == ROBSON)
+        self.assertIsNone(state(DINNER)['video'])
+        self.assertNotIn('capturedAt', database_state())
+
+    def test_concurrent_completion_and_recovery_keep_answer_and_photo(self):
+        visit('begin')
+        override('location', W)
+        visit('answer', W, '0', 'x')
+        photo = prepare()
+        object_for(photo['id'])
+        rpc('commit_photo', LIVE, 'live', photo['id'])
+        override('skip', W)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            done = pool.submit(visit, 'done', W)
+            recovery = pool.submit(override, 'unlock_all', confirm=True)
+            done.result()
+            recovery.result()
+        saved = state()
+        self.assertTrue(saved['completion'] and saved['video'])
+        self.assertEqual(saved['activity'], 'skipped')
+        self.assertEqual(saved['responses'], {'0': 'x'})
+        self.assertEqual(saved['photos'][0]['id'], photo['id'])
+        self.assertEqual(saved['photos'][0]['status'], 'current')
+        self.assertIsNone(saved['openedAt'])
+        self.assertEqual(sql(f"SELECT count(*) FROM adventure_overrides WHERE run_id='{LIVE}' AND actor_id='{B}'"), '3')

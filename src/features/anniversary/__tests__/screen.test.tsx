@@ -1,9 +1,12 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, View } from 'react-native';
-import { WhiteRock } from '../WhiteRock';
+import { Journey } from '../Journey';
+import { useState } from 'react';
+import type { AdventureChapter } from '../../../types/adventure';
 import * as api from '../api';
 import { capture, restore, sendPhoto } from '../photo';
 import { encryptedStorage } from '../../../lib/secure-storage';
+jest.mock('react-native-maps', () => ({ __esModule: true, default: 'MapView', Marker: 'Marker' }));
 jest.mock('@expo/vector-icons/FontAwesome', () => 'Icon');
 
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
@@ -65,11 +68,33 @@ function status(chapter: object, version = 2) {
   return { ...base, version, chapters: { 'white-rock': chapter } };
 }
 const memory = new Map<string, string>();
-const screen = (run = 'one') => (
+const one = { run: 'one', mode: 'preview', organizer: true } as const;
+function TestNavigation({ id }: { id: string }) {
+  const [selected, setSelected] = useState<{ chapter: AdventureChapter; book: boolean }>();
+  const [run] = useState(() => ({ ...one, run: id }));
+  return (
+    <View>
+      <Journey
+        key={selected?.chapter ?? 'list'}
+        owner="actor.pair"
+        run={run}
+        chapterId={selected?.chapter}
+        startInBook={selected?.book}
+        open={(chapter, book) => setSelected({ chapter, book })}
+        back={() => setSelected(undefined)}
+      />
+    </View>
+  );
+}
+const screen = (id = 'one') => (
   <View>
-    <WhiteRock key={run} owner="actor.pair" run={run} />
+    <TestNavigation key={id} id={id} />
   </View>
 );
+async function openPier(view: ReturnType<typeof render>) {
+  fireEvent.press(await view.findByRole('button', { name: /^(Visit|Revisit) White Rock Pier/ }));
+  await view.findByText('All stops');
+}
 const local = { request: 'op', file: { uri: 'file:///draft.jpg', delete: jest.fn() } };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -89,24 +114,25 @@ it('keeps a locked release neutral and requests a fix only after choosing the st
   read
     .mockRejectedValueOnce(new api.Denied())
     .mockResolvedValueOnce({ ...base, beganAt: null, intro: 'Test intro' })
-    .mockResolvedValueOnce(status({ pin: { radiusM: 150 } }));
+    .mockResolvedValue(status({ pin: { radiusM: 150 } }));
   const view = render(screen());
   await view.findByText(/isn’t available/);
   expect(view.queryByText(/Pier/)).toBeNull();
   fireEvent.press(view.getByText('Refresh'));
   fireEvent.press(await view.findByText('Begin'));
-  fireEvent.press(await view.findByText('Visit White Rock'));
+  await openPier(view);
   expect(visit).toHaveBeenCalledTimes(1);
   expect(view.queryByText('Question 1')).toBeNull();
+  read.mockResolvedValue(status(arrived));
   fireEvent.press(view.getByText('Check arrival'));
   await view.findByText('Question 1');
-  expect(visit).toHaveBeenLastCalledWith('one', { action: 'arrive', radius: 150 });
+  expect(visit).toHaveBeenLastCalledWith(one, 'white-rock', { action: 'arrive', radius: 150 });
   expect(sign).not.toHaveBeenCalled();
 });
 it('restores an unsent choice after remount, shows the explanation only after receipt and resumes', async () => {
   visit.mockRejectedValueOnce(new Error());
   const view = render(screen());
-  fireEvent.press(await view.findByText('Visit White Rock'));
+  await openPier(view);
   await waitFor(() => expect(view.getByText('First 1')).toBeEnabled());
   fireEvent.press(view.getByText('First 1'));
   await view.findByText(/confirmation is still pending/);
@@ -114,7 +140,7 @@ it('restores an unsent choice after remount, shows the explanation only after re
   expect(view.queryByText('Remember this?')).toBeNull();
   view.unmount();
   const next = render(screen());
-  fireEvent.press(await next.findByText('Visit White Rock'));
+  await openPier(next);
   const retry = await next.findByText('Retry answer');
   read.mockResolvedValue(
     status(
@@ -135,7 +161,7 @@ it('restores an unsent choice after remount, shows the explanation only after re
 it('keeps remote reveal separate from arrival, opening, playback and Done. Retry renews without reopening', async () => {
   read.mockResolvedValue(status({ ...unlocked, pin: { radiusM: 50 }, reveal: revealed.reveal }));
   const view = render(screen());
-  fireEvent.press(await view.findByText('Visit White Rock'));
+  await openPier(view);
   expect(view.getByText('Check arrival')).toBeTruthy();
   expect(JSON.stringify(view.toJSON())).not.toContain('Someone special');
   expect(view.queryByText('Done')).toBeNull();
@@ -161,7 +187,7 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   (capture as jest.Mock).mockResolvedValue(local);
   (sendPhoto as jest.Mock).mockRejectedValue(new Error());
   const view = render(screen());
-  fireEvent.press(await view.findByText('Visit White Rock'));
+  await openPier(view);
   fireEvent.press(await view.findByText('Take photo'));
   await view.findByText(/Couldn’t confirm this upload/);
   expect(local.file.delete).not.toHaveBeenCalled();
@@ -174,7 +200,7 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   read.mockResolvedValue(status({ ...done, ...revealed, completion: stamp, canDone: false }, 4));
   fireEvent.press(view.getByText('Done'));
   await view.findByText('Our scrapbook');
-  expect(view.getByText(/Completed ·/)).toBeTruthy();
+  expect(view.getByText(/Completed · .*Vancouver/)).toBeTruthy();
   expect(view.getByText('Retry upload')).toBeTruthy();
   expect(local.file.delete).not.toHaveBeenCalled();
   read.mockResolvedValue(
@@ -204,26 +230,10 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   expect(view.getByDisplayValue('Pier')).toBeTruthy();
   expect(view.queryByText('Retry upload')).toBeNull();
 });
-it('reuses the same organizer intent after a lost reply and never reports confirmation early', async () => {
-  const recover = api.recover as jest.Mock;
-  recover.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ version: 4 });
-  const view = render(screen());
-  fireEvent.press(await view.findByText('Preview controls'));
-  await waitFor(() => expect(view.getByText('Skip the quiz')).toBeEnabled());
-  fireEvent.press(view.getByText('Skip the quiz'));
-  await view.findByText(/confirmation is still pending/);
-  expect(view.queryByText(/Confirmed at/)).toBeNull();
-  read.mockResolvedValue(status({ ...arrived, activity: 'skipped', ...unlocked }, 4));
-  fireEvent.press(view.getByText('Retry · Skip the quiz'));
-  await view.findByText('Confirmed at version 4');
-  expect(recover.mock.calls).toEqual([
-    ['one', 'skip', 'new-id'],
-    ['one', 'skip', 'new-id'],
-  ]);
-});
 it('rejects older snapshots, removes content on denial and ignores late results across runs', async () => {
   let resolve!: (value: unknown) => void;
   read
+    .mockResolvedValueOnce(status({ ...arrived, ...revealed }, 5))
     .mockResolvedValueOnce(status({ ...arrived, ...revealed }, 5))
     .mockResolvedValueOnce(status(arrived, 4))
     .mockRejectedValueOnce(new api.Denied())
@@ -235,6 +245,7 @@ it('rejects older snapshots, removes content on denial and ignores late results 
     .mockResolvedValue({ ...base, beganAt: null, intro: 'New preview' });
   const view = render(screen());
   fireEvent.press(await view.findByText('Scrapbook'));
+  await openPier(view);
   await act(async () => {
     fireEvent.press(view.getByText('Refresh'));
   });
@@ -247,4 +258,68 @@ it('rejects older snapshots, removes content on denial and ignores late results 
   await view.findByText('New preview');
   await act(async () => resolve(status({ ...arrived, ...revealed }, 10)));
   expect(view.getByText('New preview')).toBeTruthy();
+});
+
+it('keeps dinner GPS distinct from the bypass and restores the scrapbook default after finale', async () => {
+  const player = { run: 'live', mode: 'live', organizer: false } as const;
+  const enter = jest.fn();
+  read.mockResolvedValue({
+    ...base,
+    ...player,
+    gpsBypass: true,
+    chapters: { dinner: { order: 6, activity: 'not_started', pin: { radiusM: 150 } } },
+  });
+  const view = render(
+    <Journey run={player} owner="user.pair" chapterId="dinner" open={enter} back={jest.fn()} />
+  );
+  fireEvent.press(await view.findByText('Check arrival'));
+  expect(visit).toHaveBeenCalledWith(player, 'dinner', { action: 'arrive', radius: 150 });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(view.queryByText('Open video')).toBeNull();
+  view.unmount();
+  read.mockResolvedValue({
+    ...base,
+    ...player,
+    scrapbook: true,
+    chapters: { dinner: { order: 6, ...revealed } },
+  });
+  const next = render(<Journey run={player} owner="user.pair" open={enter} back={jest.fn()} />);
+  await next.findByText('Our scrapbook');
+  fireEvent.press(next.getByRole('button', { name: /Revisit The Mackenzie/ }));
+  expect(enter).toHaveBeenCalledWith('dinner', true);
+  expect(next.queryByText(/Someone special/)).toBeNull();
+  fireEvent.press(next.getByText('Adventure'));
+  expect(next.getByText('Our adventure')).toBeTruthy();
+});
+
+it('checks the server at dinner even if the device calendar is wrong', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    const before = {
+      ...base,
+      now: '2026-12-21T03:14:59Z',
+      nextBoundary: '2026-12-21T03:15:00Z',
+      chapters: { dinner: { order: 6 } },
+    };
+    read.mockResolvedValueOnce(before).mockResolvedValue({
+      ...before,
+      version: 2,
+      nextBoundary: null,
+      chapters: { dinner: { order: 6, ...unlocked } },
+    });
+    const view = render(
+      <Journey owner="user.pair" run={one} chapterId="dinner" open={jest.fn()} back={jest.fn()} />
+    );
+    await act(async () => jest.advanceTimersByTime(0));
+    expect(view.queryByText('Open video')).toBeNull();
+    await act(async () => jest.advanceTimersByTime(999));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(view.getByText('Open video')).toBeTruthy();
+    expect(visit).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
 });

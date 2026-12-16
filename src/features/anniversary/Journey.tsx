@@ -1,12 +1,15 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button } from '../../components/Button';
-import { Denied, visit, type Visit } from './api';
+import type { Discovery, AdventureChapter } from '../../types/adventure';
+import { Denied, LocationError, read, visit, type Visit } from './api';
 import { Card, Copy, Heading, styles, useColors } from './cards';
 import { PhotoCard } from './PhotoCard';
 import { Player } from './Player';
-import { Quiz, RecoveryPanel } from './Quiz';
+import { Quiz } from './Quiz';
 import { useProgress } from './useProgress';
+import { Stops } from './StopList';
+import { progress, titles } from './stops';
 
 function completedAt(at: string) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -18,27 +21,28 @@ function completedAt(at: string) {
   }).format(new Date(at));
 }
 
-type Page = 'list' | 'chapter' | 'book';
-export function WhiteRock({
-  owner,
-  run,
-  leave,
-}: {
+type Props = {
   owner: string;
-  run: string;
-  leave?: () => void;
-}) {
+  run: Discovery;
+  chapterId?: AdventureChapter;
+  startInBook?: boolean;
+  open: (id: AdventureChapter, book: boolean) => void;
+  back: () => void;
+};
+export function Journey({ owner, run, chapterId, startInBook, open, back }: Props) {
   const colors = useColors();
-  const { status, offline, locked, lastSync, refresh, deny, focused } = useProgress(run);
-  const chapter = status?.chapters?.['white-rock'];
-  const [page, setPage] = useState<Page>('list');
+  const load = useCallback(() => read(run, chapterId), [run, chapterId]);
+  const { status, offline, locked, lastSync, refresh, deny, focused, active } = useProgress(load);
+  const chapter = chapterId ? status?.chapters?.[chapterId] : undefined;
+  const [choice, setChoice] = useState(startInBook);
+  const book = choice ?? (!chapterId && !!status?.scrapbook);
   const [later, setLater] = useState(false);
   const [busy, setBusy] = useState<Visit['action']>();
   const [error, setError] = useState('');
   const working = useRef(false);
   const scroll = useRef<ScrollView>(null);
-  function navigate(next: Page) {
-    setPage(next);
+  function toggle(next: boolean) {
+    setChoice(next);
     setLater(false);
     setError('');
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -49,28 +53,28 @@ export function WhiteRock({
     setBusy(intent.action);
     setError('');
     try {
-      const receipt = await visit(run, intent);
+      const receipt = await visit(run, chapterId, intent);
       await refresh(receipt.version);
-      if (intent.action === 'done') navigate('book');
+      if (intent.action === 'done') toggle(true);
     } catch (e) {
       if (e instanceof Denied) deny();
-      else {
+      else
         setError(
-          intent.action === 'arrive'
-            ? 'Couldn’t confirm arrival. Check location permission and signal, move closer, or use preview controls.'
-            : 'Couldn’t confirm the change. Refresh or try again.'
+          e instanceof LocationError
+            ? e.message
+            : intent.action === 'arrive'
+              ? 'Couldn’t confirm arrival. Check the selected stop and location signal, then retry or ask for a manual unlock.'
+              : 'Couldn’t confirm the change. Refresh or try again.'
         );
-        void refresh();
-      }
     } finally {
-      setBusy(undefined);
       working.current = false;
+      setBusy(undefined);
     }
   }
-  const scope = ['preview', owner, status?.event, run, 'white-rock'].join('.');
+  const scope = [run.mode, owner, status?.event, run.run, chapterId].join('.');
   const sync = { scope, run, refresh, deny };
-  const book = page === 'book';
   const revealed = chapter?.openedAt && chapter.video ? chapter.reveal : undefined;
+  const bypass = !!status?.gpsBypass && chapterId !== 'dinner';
   return (
     <ScrollView
       ref={scroll}
@@ -81,11 +85,10 @@ export function WhiteRock({
     >
       <View style={styles.nav}>
         <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
-          PREVIEW · DEC 20, 2026
+          {run.mode === 'preview' ? 'PREVIEW · ' : ''}DEC 20, 2026
         </Text>
         <Button title="Refresh" icon="refresh" compact onPress={() => refresh()} />
       </View>
-      {leave ? <Button title="Other previews" onPress={leave} /> : null}
       {offline ? (
         <Copy>
           Can’t refresh right now.{' '}
@@ -98,7 +101,7 @@ export function WhiteRock({
       {!status ? (
         <Copy>
           {locked
-            ? 'This preview isn’t available.'
+            ? 'This stop isn’t available.'
             : offline
               ? 'Waiting for a connection.'
               : 'Checking access…'}
@@ -107,7 +110,9 @@ export function WhiteRock({
         <Card>
           <Heading>Our anniversary</Heading>
           <Copy>{status.intro}</Copy>
-          <Copy muted>Start when you’re ready. You can come back to your memories anytime.</Copy>
+          <Copy muted>
+            Follow the numbers or choose your own order. You can come back to your memories anytime.
+          </Copy>
           <Button
             title="Begin"
             variant="primary"
@@ -115,53 +120,40 @@ export function WhiteRock({
             onPress={() => act({ action: 'begin' })}
           />
         </Card>
-      ) : chapter ? (
+      ) : status.chapters ? (
         <>
           <View style={styles.nav}>
-            {page !== 'list' ? (
-              <Button title="All stops" icon="arrow-left" onPress={() => navigate('list')} />
-            ) : (
-              <Heading>Our adventure</Heading>
-            )}
-            {book ? (
-              <Button title="Visit chapter" onPress={() => navigate('chapter')} />
-            ) : (
-              <Button title="Scrapbook" icon="book" onPress={() => navigate('book')} />
-            )}
+            {chapterId ? <Button title="All stops" icon="arrow-left" onPress={back} /> : null}
+            <Button
+              title={book ? (chapterId ? 'Visit chapter' : 'Adventure') : 'Scrapbook'}
+              icon={book ? 'map' : 'book'}
+              onPress={() => toggle(!book)}
+            />
           </View>
-          {book ? <Heading>Our scrapbook</Heading> : null}
-          <Card>
-            <Heading>1 · White Rock Pier</Heading>
-            <Copy muted>
-              {chapter.location ? 'Arrived' : 'Arrival pending'} ·{' '}
-              {chapter.activity === 'skipped'
-                ? 'Quiz skipped'
-                : chapter.activity === 'completed'
-                  ? 'Quiz complete'
-                  : 'Relationship quiz'}
-            </Copy>
-            {chapter.completion ? (
-              <Copy>Completed · {completedAt(chapter.completion.at)} Vancouver</Copy>
-            ) : null}
-            {chapter.video ? (
-              <Copy>{chapter.openedAt ? 'Video opened' : 'A video is ready'}</Copy>
-            ) : null}
-            {page === 'list' ? (
-              <Button
-                title="Visit White Rock"
-                variant="primary"
-                icon="map-marker"
-                onPress={() => navigate('chapter')}
-              />
-            ) : (
-              <>
+          {!chapterId ? (
+            <Stops chapters={status.chapters} open={(id) => open(id, book)} book={book} />
+          ) : !chapter ? (
+            <Copy>This stop isn’t available. Refresh to try again.</Copy>
+          ) : (
+            <>
+              {book ? <Heading>Our scrapbook</Heading> : null}
+              <Card>
+                <Heading>
+                  {chapter.order} · {titles[chapterId]}
+                </Heading>
+                <Copy muted>{progress(chapter)}</Copy>
+                {chapter.completion ? (
+                  <Copy>Completed · {completedAt(chapter.completion.at)} Vancouver</Copy>
+                ) : null}
                 {chapter.message ? <Copy>{chapter.message}</Copy> : null}
                 {!chapter.location && !book ? (
                   <View style={styles.group}>
                     <Copy>
-                      {status.gpsBypass
+                      {bypass
                         ? 'You can check in without location.'
-                        : 'Check your location once to start the quiz. We won’t track your walk.'}
+                        : chapterId === 'dinner'
+                          ? 'Check in here for the finale. It also opens at 8:15 PM Vancouver time.'
+                          : 'Check your location once at this stop. We won’t track your walk.'}
                     </Copy>
                     <Button
                       title="Check arrival"
@@ -169,24 +161,17 @@ export function WhiteRock({
                       disabled={!!busy}
                       loading={busy === 'arrive'}
                       onPress={() =>
-                        act({
-                          action: 'arrive',
-                          radius: status.gpsBypass ? undefined : chapter.pin.radiusM,
-                        })
+                        act({ action: 'arrive', radius: bypass ? undefined : chapter.pin.radiusM })
                       }
                     />
                   </View>
                 ) : null}
-                {book && !chapter.message ? (
-                  <Copy>Visit White Rock to start this memory.</Copy>
-                ) : null}
-              </>
-            )}
-          </Card>
-          {page !== 'list' ? (
-            <>
-              {chapter.questions ? <Quiz sync={sync} chapter={chapter} book={book} /> : null}
-              {chapter.photos && (book || !later) ? (
+                {book && !chapter.message ? <Copy>Visit this stop to start a memory.</Copy> : null}
+              </Card>
+              {chapterId === 'white-rock' && chapter.questions ? (
+                <Quiz sync={sync} chapter={chapter} book={book} />
+              ) : null}
+              {chapterId === 'white-rock' && chapter.photos && (book || !later) ? (
                 <PhotoCard
                   sync={sync}
                   photos={chapter.photos}
@@ -220,7 +205,9 @@ export function WhiteRock({
                   )}
                 </Card>
               ) : null}
-              {focused && revealed ? <Player key={revealed.id} run={run} id={revealed.id} /> : null}
+              {focused && active && revealed ? (
+                <Player key={revealed.id} run={run} id={revealed.id} />
+              ) : null}
               {chapter.canDone ? (
                 <Button
                   title="Done"
@@ -232,8 +219,7 @@ export function WhiteRock({
                 />
               ) : null}
             </>
-          ) : null}
-          <RecoveryPanel sync={sync} version={status.version} />
+          )}
         </>
       ) : (
         <Copy>This stop isn’t available. Refresh to try again.</Copy>

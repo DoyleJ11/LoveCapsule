@@ -1,3 +1,4 @@
+import type { Discovery } from '../../types/adventure';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -5,7 +6,7 @@ import { Button } from '../../components/Button';
 import { sign } from './api';
 import { Card, Copy, Heading, styles } from './cards';
 
-export function Player({ run, id }: { run: string; id: string }) {
+export function Player({ run, id }: { run: Discovery; id: string }) {
   const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'failed' | 'ended'>('idle');
   const player = useVideoPlayer(null, (p) => {
     p.audioMixingMode = 'doNotMix';

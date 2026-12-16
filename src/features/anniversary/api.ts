@@ -1,9 +1,22 @@
 import * as Location from 'expo-location';
 import { supabase } from '../../lib/supabase';
-import type { AdventurePhoto, AdventureStatus } from '../../types/adventure';
+import type {
+  AdventurePhoto,
+  AdventureStatus,
+  Discovery,
+  AdventureChapter,
+  RecoveryAction,
+  Repair,
+} from '../../types/adventure';
 
 export type Status = Extract<AdventureStatus, { available: true }>;
-export type Recovery = 'location' | 'skip' | 'reveal';
+export type Recovery = {
+  action: RecoveryAction;
+  chapter?: AdventureChapter;
+  repair?: Repair[];
+  request: string;
+  confirm: boolean;
+};
 export type Answer = { question: string; option: string };
 export type Draft = { request: string; replaces?: string; version?: number };
 export class Denied extends Error {}
@@ -17,29 +30,43 @@ function checked<T>({ data, error }: { data: T | null; error: { code?: string } 
   return data;
 }
 
-// Deliberately no mode argument or route-supplied target in the preview client.
-function target(run: string) {
-  return { p_run: run, p_mode: 'preview' };
+// Resolve the target from the current discovery response, never from route mode/role.
+function target({ run, mode }: Discovery) {
+  return { p_run: run, p_mode: mode };
 }
 export async function discover() {
   const runs = checked(await supabase.rpc('adventure_list', {}));
-  return runs.filter((r) => r.mode === 'preview' && r.organizer === true).map((r) => r.run);
-}
-
-export async function read(run: string) {
-  const status = checked(
-    await supabase.rpc('adventure_status', {
-      ...target(run),
-      p_chapter: 'white-rock',
-    })
+  return runs.filter(
+    (r) =>
+      r.run &&
+      typeof r.organizer === 'boolean' &&
+      (r.mode === 'live' || (r.mode === 'preview' && r.organizer))
   );
-  if (!status.available || status.run !== run || status.mode !== 'preview' || !status.organizer)
+}
+function matches(a: Discovery, b: Discovery) {
+  return a.mode === b.mode && a.run === b.run && a.organizer === b.organizer;
+}
+export async function read(run: Discovery, chapter?: AdventureChapter) {
+  const status = checked(
+    await supabase.rpc('adventure_status', { ...target(run), p_chapter: chapter })
+  );
+  if (!status.available || !matches(status, run) || (run.mode === 'live' && run.organizer))
     throw new Denied();
   return status;
 }
+export async function dashboard(run: Discovery) {
+  if (!run.organizer) throw new Denied();
+  const data = checked(await supabase.rpc('adventure_dashboard', target(run)));
+  if (!matches(data, run)) throw new Denied();
+  return data;
+}
 
+export class LocationError extends Error {}
 async function position(radius: number) {
-  if (!(await Location.requestForegroundPermissionsAsync()).granted) throw new Error('Permission');
+  if (!(await Location.requestForegroundPermissionsAsync()).granted)
+    throw new LocationError(
+      'Allow location in Settings and try again, or ask for a manual unlock.'
+    );
   const { coords, timestamp } = await Location.getCurrentPositionAsync({
     accuracy: Location.Accuracy.High,
   });
@@ -55,7 +82,9 @@ async function position(radius: number) {
     age < 0 ||
     age > 120000
   )
-    throw new Error('Poor fix');
+    throw new LocationError(
+      'The location reading was imprecise or out of date. Try again outside.'
+    );
   return { lat, lng, accuracy, capturedAt: new Date(timestamp).toISOString() };
 }
 
@@ -63,13 +92,17 @@ export type Visit =
   | { action: 'begin' | 'done' | 'open' }
   | { action: 'arrive'; radius?: number }
   | { action: 'answer'; answer: Answer };
-export async function visit(run: string, intent: Visit) {
+export async function visit(run: Discovery, chapter: AdventureChapter | undefined, intent: Visit) {
   const { action } = intent;
+  if ((action !== 'begin' && !chapter) || (run.mode === 'live' && run.organizer))
+    throw new Denied();
+  if (intent.action === 'arrive' && chapter === 'dinner' && intent.radius == null)
+    throw new Denied();
   return checked(
     await supabase.rpc('adventure_visit', {
       ...target(run),
       p_action: action,
-      p_chapter: action === 'begin' ? null : 'white-rock',
+      p_chapter: action === 'begin' ? null : chapter,
       ...(intent.action === 'answer'
         ? { p_key: intent.answer.question, p_value: intent.answer.option }
         : {}),
@@ -80,24 +113,40 @@ export async function visit(run: string, intent: Visit) {
   );
 }
 
-export async function recover(run: string, action: Recovery, request: string) {
-  return checked(
+export async function recover(run: Discovery, intent: Recovery) {
+  if (!run.organizer || (intent.action === 'reset_preview' && run.mode !== 'preview'))
+    throw new Denied();
+  const result = checked(
     await supabase.rpc('adventure_override', {
       ...target(run),
-      p_request: request,
-      p_action: action,
-      p_reason: 'rehearsal',
-      p_chapter: 'white-rock',
+      p_request: intent.request,
+      p_action: intent.action,
+      p_reason: run.mode === 'preview' ? 'rehearsal' : 'recovery',
+      p_chapter: intent.chapter,
+      p_confirm: intent.confirm,
+      p_repair: intent.repair,
     })
   );
+  if (
+    !Number.isInteger(result.version) ||
+    !result.changes ||
+    (intent.action === 'reset_preview' && !result.changes.newPreview)
+  )
+    throw new Error('Unconfirmed');
+  return result;
 }
 
-function endpoint(run: string, id: string) {
+function endpoint(run: Discovery, id: string) {
   return (
-    'adventure-media?mode=preview&run=' + encodeURIComponent(run) + '&id=' + encodeURIComponent(id)
+    'adventure-media?mode=' +
+    run.mode +
+    '&run=' +
+    encodeURIComponent(run.run) +
+    '&id=' +
+    encodeURIComponent(id)
   );
 }
-export async function sign(run: string, id: string) {
+export async function sign(run: Discovery, id: string) {
   const { data, error } = await supabase.functions.invoke<{
     url: string;
     expiresIn: number;
@@ -116,7 +165,7 @@ export async function sign(run: string, id: string) {
   return data.url;
 }
 
-export async function upload(run: string, draft: Draft, bytes: ArrayBuffer, sha256: string) {
+export async function upload(run: Discovery, draft: Draft, bytes: ArrayBuffer, sha256: string) {
   const intent = checked(
     await supabase.rpc('adventure_prepare_photo', {
       ...target(run),
@@ -155,7 +204,7 @@ export async function upload(run: string, draft: Draft, bytes: ArrayBuffer, sha2
   return data;
 }
 
-export async function editPhoto(run: string, photo: AdventurePhoto, caption: string | null) {
+export async function editPhoto(run: Discovery, photo: AdventurePhoto, caption: string | null) {
   return checked(
     await supabase.rpc('adventure_edit_photo', {
       ...target(run),

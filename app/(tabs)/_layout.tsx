@@ -2,9 +2,11 @@ import React from 'react';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { Tabs } from 'expo-router';
 import { useColorScheme } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Button } from '../../src/components/Button';
 import { Colors } from '../../src/constants/theme';
 
-import { PreviewAccess, usePreviewAccess } from '../../src/features/anniversary/access';
+import { AdventureAccess, useAdventureAccess } from '../../src/features/anniversary/access';
 
 function TabBarIcon(props: {
   name: React.ComponentProps<typeof FontAwesome>['name'];
@@ -14,12 +16,17 @@ function TabBarIcon(props: {
 }
 
 export default function TabLayout() {
-  const preview = usePreviewAccess();
+  const { entry, failed, refresh } = useAdventureAccess();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
   return (
-    <PreviewAccess.Provider value={preview}>
+    <AdventureAccess.Provider value={entry}>
+      {failed && !entry ? (
+        <SafeAreaView edges={['top']} style={{ backgroundColor: colors.surface }}>
+          <Button compact title="Can’t check access · Retry" onPress={refresh} />
+        </SafeAreaView>
+      ) : null}
       <Tabs
         screenOptions={{
           tabBarActiveTintColor: colors.primary,
@@ -58,11 +65,12 @@ export default function TabLayout() {
             tabBarIcon: ({ color }) => <TabBarIcon name="gift" color={color} />,
           }}
         />
-        <Tabs.Protected guard={!!preview}>
+        <Tabs.Protected guard={!!entry}>
           <Tabs.Screen
             name="anniversary"
             options={{
-              title: 'Preview',
+              title: entry?.runs.some((r) => r.organizer) ? 'Controls' : 'Anniversary',
+              headerShown: false,
               tabBarIcon: ({ color }) => <TabBarIcon name="heart" color={color} />,
             }}
           />
@@ -76,6 +84,6 @@ export default function TabLayout() {
           }}
         />
       </Tabs>
-    </PreviewAccess.Provider>
+    </AdventureAccess.Provider>
   );
 }

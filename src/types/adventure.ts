@@ -40,7 +40,7 @@ export type AdventureVisit = {
   original?: string;
   reveal?: { id: string; sender?: string; description?: string };
 };
-type Discovery = { run: string; mode: AdventureMode; organizer: boolean };
+export type Discovery = { run: string; mode: AdventureMode; organizer: boolean };
 type Receipt = { version: number };
 export type AdventureStatus =
   | { available: false }
@@ -58,7 +58,7 @@ export type AdventureStatus =
         scrapbook: boolean;
         chapters?: Partial<Record<AdventureChapter, AdventureVisit>>;
       });
-type OverrideChanges = Partial<
+export type OverrideChanges = Partial<
   Record<
     AdventureChapter,
     {
@@ -69,7 +69,41 @@ type OverrideChanges = Partial<
     }
   >
 > & { newPreview?: string; dateBypass?: true; gpsBypass?: true };
+export type Repair = 'location' | 'skip' | 'complete_activity' | 'complete';
+export type RecoveryAction =
+  | Repair
+  | 'repair'
+  | 'reveal'
+  | 'enable_now'
+  | 'disable_gps'
+  | 'unlock_all'
+  | 'finale'
+  | 'reset_preview';
+export type ChapterSummary = Pick<AdventureVisit, 'order' | 'activity'> & {
+  location: boolean;
+  completion: boolean;
+  video: boolean;
+  opened: boolean;
+  pending: number;
+  mediaReady: boolean | null;
+};
+export type Dashboard = Omit<
+  Extract<AdventureStatus, { available: true }>,
+  'available' | 'chapters' | 'intro' | 'scrapbook'
+> & {
+  available: boolean;
+  participant: string;
+  chapters: Partial<Record<AdventureChapter, ChapterSummary>>;
+  recent: {
+    action: RecoveryAction;
+    chapter: AdventureChapter | null;
+    at: string;
+    version: number;
+    changes: OverrideChanges;
+  }[];
+};
 export type AdventureResults = {
+  adventure_dashboard: Dashboard;
   adventure_list: Discovery[];
   adventure_status: AdventureStatus;
   adventure_visit: Receipt;

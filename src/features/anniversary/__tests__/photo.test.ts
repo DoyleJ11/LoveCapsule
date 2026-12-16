@@ -67,9 +67,11 @@ it('recovers the same scoped operation and prior edit version from disk before r
   expect(() => stage('preview.actor.run', new File('other.jpg'))).toThrow('Unsent photo');
   (digest as jest.Mock).mockResolvedValue(new Uint8Array([1, 255, 0]).buffer);
   (upload as jest.Mock).mockRejectedValueOnce(new Error('lost'));
-  await expect(sendPhoto('run', restore('preview.actor.run')!)).rejects.toThrow();
+  await expect(
+    sendPhoto({ run: 'run', organizer: true, mode: 'preview' }, restore('preview.actor.run')!)
+  ).rejects.toThrow();
   const retry = restore('preview.actor.run')!;
-  await sendPhoto('run', retry);
+  await sendPhoto({ run: 'run', organizer: true, mode: 'preview' }, retry);
   expect(retry).toMatchObject({ request: first, replaces: previous.id, version: 4 });
   const calls = (upload as jest.Mock).mock.calls;
   expect(calls[0][1].request).toBe(calls[1][1].request);
