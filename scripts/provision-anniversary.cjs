@@ -16,6 +16,12 @@ const chapters = [
   ['robson', 'photo_recreation'],
   ['dinner', 'memory'],
 ];
+const hunt = {
+  silos: 'Find the colorful giant silos.',
+  reminder: 'Find something that reminds you of Jack.',
+  'future-home': 'Find something for our future home.',
+  treat: 'Find a little treat to share.',
+};
 const schedule = {
   timezone: 'America/Vancouver',
   releaseAt: '2026-12-20T07:00:00Z',
@@ -88,12 +94,13 @@ function probe(file) {
 
 function validate(root, manifest, slice) {
   check(fs.realpathSync(root) === root, 'Use a private directory without symlinks');
+  const base = path.dirname(path.resolve(manifest));
   function local(file) {
     check(
       typeof file === 'string' && !path.isAbsolute(file) && !file.split(/[\\/]/).includes('..'),
       'Invalid private path'
     );
-    const name = path.resolve(root, file);
+    const name = path.resolve(base, file);
     check(
       name.startsWith(root + path.sep) &&
         fs.realpathSync(name) === name &&
@@ -107,7 +114,7 @@ function validate(root, manifest, slice) {
     check(fs.statSync(name).size <= 262144);
     return new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(name)).trim();
   }
-  const m = JSON.parse(text(path.relative(root, path.resolve(manifest))));
+  const m = JSON.parse(text(path.basename(manifest)));
   keys(m, [
     'schemaVersion',
     'eventKey',
@@ -136,6 +143,7 @@ function validate(root, manifest, slice) {
         (slice === 'white-rock' && m.mode === 'preview' && m.synthetic === true)),
     'Slice requires a marked synthetic preview'
   );
+  check(m.synthetic === undefined || typeof m.synthetic === 'boolean');
   const target = m.target;
   keys(target, [...targetFields, 'projectRef', 'environment']);
   check(
@@ -155,10 +163,12 @@ function validate(root, manifest, slice) {
   );
   const content = { intro: copy(text(m.introFile)), chapters: {} };
   unique(m.assets, slice ? 1 : 6);
+  check(new Set(m.assets.map((a) => a.sha256)).size === m.assets.length, 'Duplicate asset bytes');
   const media = new Map();
   for (const a of m.assets) {
     keys(a, ['id', 'file', 'mime', 'sha256', 'bytes', 'durationMs', 'sender', 'description']);
     const video = a.mime === 'video/mp4';
+    check(video || (!('sender' in a) && !('durationMs' in a)), 'Invalid original metadata');
     check(video || a.mime === 'image/jpeg', 'Invalid format');
     const file = local(a.file);
     check(
@@ -217,6 +227,7 @@ function validate(root, manifest, slice) {
       'location',
       'messageFile',
       'videoAsset',
+      ...(i === 5 ? ['letterFile'] : []),
       ...(i === 0
         ? ['questionsFile']
         : i === 2
@@ -249,7 +260,12 @@ function validate(root, manifest, slice) {
       const { id, sender, description } = reference(c.videoAsset, 'video/mp4');
       item.video = { id, sender, description };
     }
-    if (i === 4) item.original = reference(c.originalAsset, 'image/jpeg').id;
+    if (i === 4) {
+      const original = reference(c.originalAsset, 'image/jpeg');
+      item.original = original.id;
+      if (original.description) item.originalDescription = original.description;
+    }
+    if (i === 5 && 'letterFile' in c) item.video.letter = copy(text(c.letterFile));
     if (i === 0) {
       item.questions = JSON.parse(text(c.questionsFile));
       unique(item.questions, 3, 5);
@@ -257,7 +273,7 @@ function validate(root, manifest, slice) {
         keys(q, ['id', 'text', 'correct', 'explanation', 'options']);
         copy(q.text);
         copy(q.explanation);
-        unique(q.options, 2, 10);
+        unique(q.options, 2, 4);
         for (const o of q.options) {
           keys(o, ['id', 'text']);
           copy(o.text);
@@ -273,25 +289,38 @@ function validate(root, manifest, slice) {
       unique(item.prompts, 4);
       for (const p of item.prompts) {
         keys(p, ['id', 'text']);
-        copy(p.text);
+        check(p.text === hunt[p.id] && Object.hasOwn(hunt, p.id), 'Check exact hunt prompts');
       }
-      check(
-        item.prompts
-          .map((p) => p.id)
-          .sort()
-          .join() === 'future-home,reminder,silos,treat',
-        'Check hunt slots'
-      );
+      item.prompts = Object.entries(hunt).map(([id, text]) => ({ id, text }));
     }
     content.chapters[slug] = item;
   });
   check(used.size === media.size);
   const assets = [...media.values()].map((v) => v.metadata).sort((a, b) => (a.id < b.id ? -1 : 1));
   const digest = hash(canonical({ content, assets, schedule }));
-  return { mode: m.mode, revision: m.contentRevision, content, media, digest, target };
+  return {
+    synthetic: m.synthetic === true,
+    mode: m.mode,
+    revision: m.contentRevision,
+    content,
+    media,
+    digest,
+    target,
+  };
 }
 
 function connect(env) {
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  // The gateway verifies signatures. Reject an accidentally copied legacy key
+  // for another project before even sending a request to the configured host.
+  if (!key.startsWith('sb_secret_')) {
+    const claims = JSON.parse(Buffer.from(key.split('.')[1], 'base64url'));
+    check(
+      claims.role === 'service_role' &&
+        env.SUPABASE_URL === 'https://' + claims.ref + '.supabase.co',
+      'Credential target mismatch'
+    );
+  }
   return require('@supabase/supabase-js').createClient(
     env.SUPABASE_URL,
     env.SUPABASE_SERVICE_ROLE_KEY,
@@ -307,6 +336,7 @@ async function run(argv, root, env = process.env, client = connect) {
       manifest: { type: 'string' },
       slice: { type: 'string' },
       'project-ref': { type: 'string' },
+      'allow-live': { type: 'boolean' },
     },
   });
   const [command = 'validate'] = positionals;
@@ -314,7 +344,7 @@ async function run(argv, root, env = process.env, client = connect) {
     positionals.length <= 1 && ['validate', 'plan', 'apply'].includes(command),
     'Expected validate, plan or apply'
   );
-  const { mode, revision, target, content, digest, media } = validate(
+  const { mode, revision, target, content, digest, media, synthetic } = validate(
     root,
     values.manifest ?? path.join(root, 'manifest.json'),
     values.slice
@@ -332,66 +362,108 @@ async function run(argv, root, env = process.env, client = connect) {
       canonical(allow.target) === canonical(target) &&
       allow.mode === mode &&
       allow.revision === revision &&
+      allow.synthetic === synthetic &&
       values['project-ref'] === target.projectRef &&
       env.SUPABASE_URL === 'https://' + target.projectRef + '.supabase.co' &&
       !!env.SUPABASE_SERVICE_ROLE_KEY,
     'Project, target or credentials mismatch'
   );
-  check(
-    command !== 'apply' ||
-      (values.slice === 'white-rock' && allow.synthetic === true && mode === 'preview'),
-    'Only a synthetic White Rock preview may be applied'
-  );
+  if (command === 'apply' && mode === 'live')
+    check(values['allow-live'] === true, 'Live apply requires --allow-live');
   const db = client(env);
-  const { metadata: a, file } = media.get(content.chapters['white-rock'].video.id);
+  // The private receipt and upload loop are shared with the early preview slice.
+  // Only that slice uses the original single-asset RPC.
+  const specs = Object.fromEntries(
+    [...media].map(
+      ([
+        id,
+        {
+          metadata: { mime, bytes, sha256 },
+        },
+      ]) => [id, { mime, bytes, sha256 }]
+    )
+  );
+  const first = content.chapters['white-rock'].video.id;
   async function step(p_step) {
-    const { data, error } = await db.rpc('adventure_seed', {
-      p_step,
-      p_target: target,
-      p_revision: revision,
-      p_digest: digest,
-      p_asset: a.id,
-      p_sha256: a.sha256,
-      p_bytes: a.bytes,
-      p_content: p_step === 'commit' ? content : null,
-      p_mode: mode,
-      p_full: !values.slice,
-    });
-    check(
-      !error && data && typeof data.ready === 'boolean',
-      'Check target, policy, asset or revision'
-    );
-    return data;
+    const args = { p_step, p_target: target, p_revision: revision, p_digest: digest, p_mode: mode };
+    const { data, error } = values.slice
+      ? await db.rpc('adventure_seed', {
+          ...args,
+          p_asset: first,
+          p_bytes: specs[first].bytes,
+          p_sha256: specs[first].sha256,
+          p_content: p_step === 'commit' ? content : null,
+          p_full: false,
+        })
+      : await db.rpc('adventure_import', {
+          ...args,
+          p_assets: specs,
+          p_content: content,
+          p_allow_live: command === 'apply' && mode === 'live' && values['allow-live'] === true,
+        });
+    check(!error && typeof data?.ready === 'boolean', 'Check target, policy, asset or revision');
+    const assets = values.slice ? { [first]: data } : data.assets;
+    check(assets && Object.keys(assets).length === media.size, 'Incomplete reservation');
+    const paths = new Set();
+    for (const id of media.keys()) {
+      const item = assets[id];
+      check(item && typeof item.uploaded === 'boolean', 'Incomplete inventory');
+      if (p_step === 'plan' && !data.ready && !item.path && !item.uploaded) continue;
+      check(
+        /^a\/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.path) &&
+          /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.id) &&
+          !paths.has(item.path),
+        'Invalid reservation'
+      );
+      check(!data.ready || item.uploaded, 'Missing committed object');
+      paths.add(item.path);
+    }
+    return { ready: data.ready, assets, reserved: paths.size };
   }
   const plan = await step('plan');
   const result = { ...counts, environment: target.environment, project: target.projectRef };
   if (command === 'plan')
-    return { ...result, action: plan.ready ? 'unchanged' : plan.path ? 'resume' : 'new draft' };
-  const reserved = await step('reserve');
-  check(/^a\/[a-f0-9-]{36}$/.test(reserved.path), 'Invalid reservation');
+    return {
+      ...result,
+      action: plan.ready ? 'unchanged' : plan.reserved ? 'resume' : 'new draft',
+      uploads: [...media.keys()].filter((id) => !plan.assets[id].uploaded).length,
+    };
+  const reserved = plan.ready ? plan : await step('reserve');
   const bucket = db.storage.from('anniversary-media');
-  if (!reserved.uploaded) {
-    check(!reserved.ready, 'Missing committed object');
-    const bytes = fs.readFileSync(file);
-    check(hash(bytes) === a.sha256, 'File changed after validation');
-    const { error } = await bucket.upload(reserved.path, bytes, {
-      upsert: false,
-      contentType: a.mime,
-      cacheControl: '0',
-    });
-    check(!error, 'Upload interrupted. Retry the same manifest');
+  const objects = [];
+  for (const [slot, { metadata: a, file }] of media) {
+    const asset = reserved.assets[slot];
+    if (!asset.uploaded) {
+      check(fs.realpathSync(file) === file, 'Invalid private file');
+      const bytes = fs.readFileSync(file);
+      check(hash(bytes) === a.sha256, 'File changed after validation');
+      const { error } = await bucket.upload(asset.path, bytes, {
+        upsert: false,
+        contentType: a.mime,
+        cacheControl: '0',
+      });
+      check(!error, 'Upload interrupted. Retry the same manifest');
+    }
+    // Metadata alone cannot distinguish a lost upload response from corrupt bytes.
+    const { data, error } = await bucket.download(asset.path);
+    check(
+      !error &&
+        data &&
+        data.size === a.bytes &&
+        hash(Buffer.from(await data.arrayBuffer())) === a.sha256,
+      'Stored object verification failed'
+    );
+    objects.push({ slot, id: asset.id, path: asset.path, sha256: a.sha256 });
   }
-  const { data, error } = await bucket.download(reserved.path);
+  const committed = reserved.ready ? reserved : await step('commit');
   check(
-    !error &&
-      data &&
-      data.size === a.bytes &&
-      hash(Buffer.from(await data.arrayBuffer())) === a.sha256,
-    'Stored object verification failed'
+    committed.ready &&
+      objects.every(
+        (a) => committed.assets[a.slot].path === a.path && committed.assets[a.slot].id === a.id
+      ),
+    'Draft not confirmed'
   );
-  const committed = await step('commit');
-  check(committed.ready && committed.path === reserved.path, 'Draft not confirmed');
-  const receipt = { ...result, target, digest, asset: committed.id, path: committed.path };
+  const receipt = { ...result, target, digest, objects };
   const name = path.join(root, 'receipt-' + target.runId + '-' + revision + '.json');
   const tmp = name + '.' + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(receipt) + '\n', { mode: 0o600, flag: 'wx' });

@@ -22,7 +22,17 @@ export function ordered<T extends { order: number }>(
     .sort((a, b) => a.visit.order - b.visit.order);
 }
 export function progress(visit: AdventureVisit) {
-  const steps = [visit.completion ? 'Completed' : visit.location ? 'Arrived' : 'Arrival pending'];
+  const steps = [
+    visit.completion
+      ? 'Completed'
+      : visit.location
+        ? 'Arrived'
+        : visit.video?.source === 'time'
+          ? 'Unlocked by time'
+          : visit.video?.source === 'finale_override'
+            ? 'Finale unlocked'
+            : 'Arrival pending',
+  ];
   if (visit.activity === 'completed') steps.push('Activity complete');
   if (visit.activity === 'skipped') steps.push('Activity skipped');
   if (visit.activity === 'in_progress') steps.push('In progress');

@@ -806,6 +806,19 @@ export type Database = {
         Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
         Returns: Json;
       };
+      adventure_import: {
+        Args: {
+          p_step: string | null;
+          p_target: Json | null;
+          p_mode: string | null;
+          p_revision: number | null;
+          p_digest: string | null;
+          p_assets: Json | null;
+          p_content: Json | null;
+          p_allow_live?: boolean | null;
+        };
+        Returns: Json;
+      };
       adventure_list: { Args: Record<string, never>; Returns: Json };
       adventure_lock: {
         Args: { p_run: string | null; p_mode: string | null; p_access: string | null };

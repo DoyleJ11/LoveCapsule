@@ -615,3 +615,178 @@ class Adventure(unittest.TestCase):
         self.assertEqual(saved['photos'][0]['status'], 'current')
         self.assertIsNone(saved['openedAt'])
         self.assertEqual(sql(f"SELECT count(*) FROM adventure_overrides WHERE run_id='{LIVE}' AND actor_id='{B}'"), '3')
+
+    def draft(self):
+        chapters = json.loads(json.dumps(self.chapters))
+        assets = {}
+        for idx, slug in enumerate(PINS,1):
+            if slug != SPA:
+                slot = 'v' + str(idx)
+                chapters[slug]['video']['id'] = slot
+                assets[slot] = dict(bytes=123,sha256=SHA,mime='video/mp4')
+        chapters[ROBSON].update(original='p01', originalDescription='Original fixture')
+        chapters[DINNER]['video']['letter'] = 'Private closing fixture'
+        assets['p01'] = dict(bytes=123,sha256=SHA,mime='image/jpeg')
+        return assets, dict(intro='start',chapters=chapters)
+
+    def ingest(self, step, *, target=TARGET, run_mode='preview', digest=SHA,
+               files=None, body=None, allow=False, role='service_role', ok=True):
+        assets, content = self.draft()
+        args = [step,target,run_mode,2,digest,files or assets,body or content,allow]
+        call = "SELECT adventure_import(" + ','.join(map(literal,args)) + ")"
+        out = sql(f'SET ROLE {role}; {call}', ok=ok)
+        return json.loads(out) if ok else out
+
+    def test_full_import_checks_before_upload(self):
+        for role in ['anon','authenticated']:
+            self.assertIn('permission denied',self.ingest('reserve',role=role,ok=False))
+        for field in TARGET:
+            self.ingest('reserve',target=dict(TARGET,**{field:str(uuid.uuid4())}),ok=False)
+        self.ingest('reserve',run_mode='live',allow=True,ok=False)
+        self.ingest('publish',ok=False)
+        files, body = self.draft()
+        files.pop('p01')
+        self.ingest('reserve',files=files,ok=False)
+        body['chapters'][ROBSON]['original']='v1'
+        self.ingest('reserve',body=body,ok=False)
+        sql("UPDATE storage.buckets SET public=true WHERE id='anniversary-media'")
+        try:
+            self.ingest('plan',ok=False)
+            self.ingest('reserve',ok=False)
+        finally:
+            sql("UPDATE storage.buckets SET public=false WHERE id='anniversary-media'")
+        self.assertEqual(sql('SELECT count(*) FROM adventure_media WHERE revision=2'),'0')
+        self.assertEqual(sql('SELECT digest IS NULL FROM adventure_revisions WHERE revision=2'),'t')
+
+    def test_full_preview_resume_atomicity_privacy_and_unchanged_live(self):
+        visit('begin')
+        override('location',W)
+        visit('answer',W,'0','x')
+        live=database_state()
+        self.assertFalse(self.ingest('plan')['ready'])
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2"),'0')
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            first,repeat = list(pool.map(self.ingest,['reserve','reserve']))
+        self.assertEqual(first,repeat)
+        assets=list(first['assets'].values())
+        self.assertEqual(len(set(a['path'] for a in assets)),6)
+        for a in assets[:3]:
+            object_for(a['id'])
+        self.ingest('commit',ok=False)
+        self.ingest('reserve',digest='2'*64,ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2 AND status='current'"),'0')
+        self.assertEqual(sql('SELECT content IS NULL FROM adventure_revisions WHERE revision=2'),'t')
+        self.assertEqual(sum(m['uploaded'] for m in self.ingest('plan')['assets'].values()),3)
+        for a in assets[3:]:
+            object_for(a['id'])
+        bad=self.draft()[1]
+        bad['chapters'][HUNT]['prompts'].pop()
+        self.ingest('commit',body=bad,ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2 AND status='pending'"),'6')
+        committed=self.ingest('commit')
+        self.assertTrue(committed['ready'])
+        self.assertEqual(committed,self.ingest('plan'))
+        self.assertEqual(committed,self.ingest('commit'))
+        self.ingest('commit',body=dict(self.draft()[1],intro='changed'),ok=False)
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE revision=2"),'6')
+        visit('begin',run=PREVIEW,user=B)
+        def preview(k):
+            return state(k,run=PREVIEW,user=B)
+        self.assertNotIn('originalDescription', preview(ROBSON))
+        override('location',ROBSON,run=PREVIEW)
+        original=preview(ROBSON)
+        self.assertEqual(original['originalDescription'],'Original fixture')
+        self.assertEqual(original['original'],committed['assets']['p01']['id'])
+        rpc('asset',LIVE,'live',original['original'],ok=False)
+        override('finale',DINNER,confirm=True,run=PREVIEW)
+        self.assertNotIn('Private closing fixture',str(preview(DINNER)))
+        visit('open',DINNER,run=PREVIEW,user=B)
+        self.assertEqual(preview(DINNER)['reveal']['letter'],'Private closing fixture')
+        self.assertNotIn('Private closing fixture',str(status(run=PREVIEW,user=B)))
+        self.assertEqual(database_state(),live)
+
+    def test_full_live_is_an_unpublished_draft_and_never_mutates_runs(self):
+        # Replace only the empty live test run with a pin on revision two.
+        sql(f"""DELETE FROM adventure_runs WHERE id='{LIVE}';
+          DELETE FROM adventure_revisions WHERE revision=2;
+          INSERT INTO adventure_revisions(event_id,revision,preview_only) VALUES('{EVENT}',2,false);
+          INSERT INTO adventure_runs(id,event_id,revision,mode) VALUES
+          ('{LIVE}','{EVENT}',2,'live'),('{PREVIEW}','{EVENT}',2,'preview')""")
+        def live(step, **kwargs):
+            return self.ingest(step,target=dict(TARGET,runId=LIVE),run_mode='live',**kwargs)
+        # A pre-published live pin cannot be made visible by committing content.
+        live('reserve',allow=True,ok=False)
+        sql("UPDATE adventure_events SET published=false")
+        self.ingest('reserve',ok=False)
+        live('reserve',ok=False)
+        before = [database_state(r) for r in (LIVE,PREVIEW)]
+        self.assertFalse(live('plan')['ready'])
+        reserved=live('reserve',allow=True)
+        for a in reserved['assets'].values():
+            object_for(a['id'])
+        live('commit',ok=False)
+        self.assertTrue(live('commit',allow=True)['ready'])
+        self.assertEqual(sql("SELECT published FROM adventure_events"),'f')
+        self.assertEqual(rpc('list'),[])
+        self.assertEqual(before,[database_state(r) for r in (LIVE,PREVIEW)])
+        # The distinct operator release action still honors the server gate.
+        clock(EARLY)
+        sql("UPDATE adventure_events SET published=true")
+        self.assertEqual(rpc('list'),[])
+        clock(RELEASE)
+        visit('begin')
+        override('location',W)
+        visit('answer',W,'0','y')
+        started=database_state()
+        self.assertTrue(live('commit',allow=True)['ready'])
+        live('commit',allow=True,digest='2'*64,ok=False)
+        self.assertEqual(database_state(),started)
+
+    def test_mixed_hunt_and_late_photos_stay_in_their_own_slot(self):
+        visit('begin')
+        override('location',HUNT)
+        def photo(k,slot,ok=True):
+            return rpc('prepare_photo',LIVE,'live',str(uuid.uuid4()),k,slot,123,SHA,ok=ok)
+        photo(HUNT,'memory',ok=False)
+        first=photo(HUNT,'silos')
+        other=photo(HUNT,'reminder')
+        for idx,key in enumerate(['silos','reminder','treat','future-home']):
+            self.assertFalse(state(HUNT)['canOpen'])
+            visit('answer',HUNT,key,'photo' if idx==0 else 'manual')
+        self.assertTrue(state(HUNT)['canOpen'])
+        visit('done',HUNT)
+        object_for(first['id'])
+        rpc('commit_photo',LIVE,'live',first['id'])
+        rpc('edit_photo',LIVE,'live',first['id'],0,'Test caption')
+        ch=state(HUNT)
+        photos={p['slot']:p for p in ch['photos']}
+        self.assertEqual(photos['silos']['caption'],'Test caption')
+        self.assertEqual(photos['reminder']['id'],other['id'])
+        self.assertEqual(photos['reminder']['status'],'pending')
+        self.assertEqual(ch['responses']['reminder'],'manual')
+        self.assertEqual(len(ch['responses']),4)
+        self.assertTrue(ch['completion'])
+        self.assertFalse(state(DINNER)['canOpen'])
+
+    def test_simultaneous_dinner_time_and_arrival_keep_one_finale(self):
+        visit('begin')
+        clock(DUE)
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            results=[pool.submit(status),pool.submit(visit,'arrive',DINNER,sample=sample(DUE)),
+                     pool.submit(status,DINNER)]
+            for f in results: f.result()
+        dinner=state(DINNER)
+        self.assertTrue(dinner['location'])
+        self.assertEqual(dinner['video']['source'],'time')
+        self.assertFalse(dinner['openedAt'])
+        self.assertNotIn('reveal',dinner)
+        self.assertEqual(visit('open',DINNER),visit('open',DINNER))
+        self.assertEqual(state(DINNER)['video'],dinner['video'])
+        self.assertTrue(status()['scrapbook'])
+        for k in PINS[:-1]:
+            self.assertFalse(state(k)['completion'])
+        clock('2027-03-04 00:00:00+00')
+        visit('arrive',GALLERY,sample=sample('2027-03-04T00:00:00Z'))
+        visit('answer',GALLERY,'visit','manual')
+        self.assertTrue(state(GALLERY)['canOpen'])
+        self.assertTrue(state(DINNER)['canOpen'])

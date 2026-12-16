@@ -2,6 +2,7 @@ import * as Location from 'expo-location';
 import { supabase } from '../../lib/supabase';
 import type {
   AdventurePhoto,
+  PhotoTarget,
   AdventureStatus,
   Discovery,
   AdventureChapter,
@@ -165,12 +166,18 @@ export async function sign(run: Discovery, id: string) {
   return data.url;
 }
 
-export async function upload(run: Discovery, draft: Draft, bytes: ArrayBuffer, sha256: string) {
+export async function upload(
+  run: Discovery,
+  photo: PhotoTarget,
+  draft: Draft,
+  bytes: ArrayBuffer,
+  sha256: string
+) {
   const intent = checked(
     await supabase.rpc('adventure_prepare_photo', {
       ...target(run),
-      p_chapter: 'white-rock',
-      p_slot: 'memory',
+      p_chapter: photo.chapter,
+      p_slot: photo.slot,
       p_request: draft.request,
       p_replaces: draft.replaces,
       p_base_version: draft.version,

@@ -8,6 +8,7 @@ export type AdventureChapter =
   | 'art-gallery'
   | 'robson'
   | 'dinner';
+export type PhotoTarget = { chapter: AdventureChapter; slot: string };
 type Stamp = { at: string; source: string };
 type Choice = { id: string; text: string };
 type Question = Choice & { options: Choice[]; correct?: string | null; explanation?: string };
@@ -38,7 +39,8 @@ export type AdventureVisit = {
   prompts?: Choice[];
   photos?: AdventurePhoto[];
   original?: string;
-  reveal?: { id: string; sender?: string; description?: string };
+  originalDescription?: string;
+  reveal?: { id: string; sender?: string; description?: string; letter?: string };
 };
 export type Discovery = { run: string; mode: AdventureMode; organizer: boolean };
 type Receipt = { version: number };

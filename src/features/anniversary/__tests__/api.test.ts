@@ -25,6 +25,7 @@ const preview = { run: 'run', mode: 'preview', organizer: true } as const;
 const live = { run: 'second', mode: 'live', organizer: false } as const;
 const scope = { p_run: 'run', p_mode: 'preview' };
 const result = (data: unknown) => ({ data, error: null });
+const pier = { chapter: 'white-rock', slot: 'memory' } as const;
 const draft = { request: 'op', replaces: 'prior', version: 3 };
 const bytes = new Uint8Array([255, 216, 255, 217]).buffer;
 const oldUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -110,8 +111,8 @@ it('sends raw JPEG bytes once and recovers a lost commit via repeat prepare', as
     .mockResolvedValueOnce(result({ ...receipt, status: 'pending' }))
     .mockResolvedValueOnce(result(receipt));
   invoke.mockRejectedValueOnce(new Error('disconnected'));
-  await expect(upload(preview, draft, bytes, 'digest')).rejects.toThrow();
-  await expect(upload(preview, draft, bytes, 'digest')).resolves.toEqual(receipt);
+  await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toThrow();
+  await expect(upload(preview, pier, draft, bytes, 'digest')).resolves.toEqual(receipt);
   expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
   expect(rpc).toHaveBeenCalledWith('adventure_prepare_photo', {
     ...scope,
@@ -137,13 +138,13 @@ it('does not accept business errors, a mismatched receipt, expiry or a stale rep
   rpc.mockResolvedValue(result({ id: 'a', status: 'pending' }));
   for (const response of [{ error: 'unavailable' }, { id: 'b', version: 1, committedAt: 'now' }]) {
     invoke.mockResolvedValueOnce(result(response));
-    await expect(upload(preview, draft, bytes, 'digest')).rejects.toThrow();
+    await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toThrow();
   }
   rpc
     .mockResolvedValueOnce(result({ id: 'a', status: 'expired' }))
     .mockResolvedValueOnce({ error: { code: '40001' } });
-  await expect(upload(preview, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
-  await expect(upload(preview, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
+  await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
+  await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 it('checks version and exact photo for caption edits and removal', async () => {
@@ -240,4 +241,26 @@ it('cannot read organizer summaries as a participant or send preview reset to li
     p_request: 'req',
     p_reason: 'recovery',
   });
+});
+
+it.each([
+  ['granville', 'reminder'],
+  ['art-gallery', 'memory'],
+  ['robson', 'memory'],
+  ['head-spa', 'memory'],
+  ['dinner', 'memory'],
+] as const)('prepares %s in its own slot', async (chapter, slot) => {
+  rpc.mockResolvedValueOnce(result({ id: 'picture', status: 'current', version: 2 }));
+  await upload(live, { chapter, slot }, draft, bytes, 'digest');
+  expect(rpc).toHaveBeenCalledWith(
+    'adventure_prepare_photo',
+    expect.objectContaining({
+      p_run: 'second',
+      p_mode: 'live',
+      p_chapter: chapter,
+      p_slot: slot,
+      p_request: 'op',
+    })
+  );
+  expect(invoke).not.toHaveBeenCalled();
 });

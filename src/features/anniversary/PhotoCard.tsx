@@ -1,34 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Image, TextInput, View } from 'react-native';
 import { Button } from '../../components/Button';
-import type { AdventurePhoto } from '../../types/adventure';
+import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
 import { Conflict, Denied, editPhoto, sign } from './api';
 import { Card, Copy, Heading, styles, useColors } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
 import type { Sync } from './usePending';
 
-function KeptPhoto({
-  sync,
-  photo,
-  disabled,
-}: {
-  sync: Sync;
-  photo: AdventurePhoto;
-  disabled: boolean;
-}) {
-  const colors = useColors();
+export function PrivatePhoto({ sync, id, label }: { sync: Sync; id: string; label: string }) {
   const [uri, setUri] = useState<string>();
   const [attempt, retry] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [caption, setCaption] = useState(photo.caption);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
   const { run } = sync;
   useEffect(() => {
     let active = true;
-    setFailed(false);
-    setUri(undefined);
-    void sign(run, photo.id)
+    void sign(run, id)
       .then((url) => {
         if (active) setUri(url);
       })
@@ -38,7 +24,50 @@ function KeptPhoto({
     return () => {
       active = false;
     };
-  }, [run, photo.id, attempt]);
+  }, [run, id, attempt]);
+
+  return (
+    <>
+      {failed ? (
+        <Button
+          title="Retry photo"
+          onPress={() => {
+            setFailed(false);
+            setUri(undefined);
+            retry((v) => v + 1);
+          }}
+        />
+      ) : uri ? (
+        <Image
+          accessibilityLabel={label}
+          source={{ uri, cache: 'reload', headers: { 'Cache-Control': 'no-store' } }}
+          style={styles.photo}
+          resizeMode="contain"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Copy>Opening photo…</Copy>
+      )}
+    </>
+  );
+}
+
+function KeptPhoto({
+  sync,
+  photo,
+  disabled,
+  label,
+}: {
+  sync: Sync;
+  photo: AdventurePhoto;
+  disabled: boolean;
+  label?: string;
+}) {
+  const colors = useColors();
+  const [caption, setCaption] = useState(photo.caption);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const { run } = sync;
   async function edit(value: string | null) {
     setSaving(true);
     setError('');
@@ -61,19 +90,7 @@ function KeptPhoto({
   }
   return (
     <View style={styles.group}>
-      {failed ? (
-        <Button title="Retry photo" onPress={() => retry((v) => v + 1)} />
-      ) : uri ? (
-        <Image
-          accessibilityLabel="White Rock scrapbook photo"
-          source={{ uri, cache: 'reload', headers: { 'Cache-Control': 'no-store' } }}
-          style={styles.photo}
-          resizeMode="contain"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <Copy>Opening photo…</Copy>
-      )}
+      {label ? <PrivatePhoto sync={sync} id={photo.id} label={label} /> : null}
       <Copy muted>Saved in your scrapbook</Copy>
       <TextInput
         value={caption}
@@ -112,13 +129,21 @@ function KeptPhoto({
 export function PhotoCard({
   sync,
   photos = [],
+  target,
+  title,
+  paired = false,
+  action,
   onContinue,
 }: {
   sync: Sync;
   photos?: AdventurePhoto[];
+  target: PhotoTarget;
+  title: string;
+  paired?: boolean;
+  action?: (hasPhoto: boolean) => ReactNode;
   onContinue?: () => void;
 }) {
-  const current = photos.find((p) => p.status === 'current' && p.slot === 'memory');
+  const current = photos.find((p) => p.status === 'current' && p.slot === target.slot);
   const [draft, setDraft] = useState<LocalPhoto>();
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,7 +151,8 @@ export function PhotoCard({
   const [conflict, setConflict] = useState(false);
   const [attempt, reload] = useState(0);
   const sending = useRef(false);
-  const { scope } = sync;
+  // Keep White Rock's existing on-device path across upgrades.
+  const scope = target.slot === 'memory' ? sync.scope : sync.scope + '.' + target.slot;
   useEffect(() => {
     try {
       setDraft(restore(scope));
@@ -163,7 +189,7 @@ export function PhotoCard({
       if (!local) return;
       setDraft(local);
       setConflict(false);
-      const result = await sendPhoto(sync.run, local);
+      const result = await sendPhoto(sync.run, target, local);
       await sync.refresh(result.version);
     } catch (e) {
       if (e instanceof Denied) sync.deny();
@@ -194,15 +220,18 @@ export function PhotoCard({
   }
   const stale =
     conflict || (draft && (draft.replaces !== current?.id || draft.version !== current?.version));
-  const pending = photos.some((p) => p.status === 'pending' && p.request !== draft?.request);
+  const pending = photos.some(
+    (p) => p.slot === target.slot && p.status === 'pending' && p.request !== draft?.request
+  );
   return (
     <Card>
-      <Heading>A photo by the water</Heading>
+      <Heading>{title}</Heading>
       {current ? (
         <KeptPhoto
           key={current.id + ':' + current.version}
           sync={sync}
           photo={current}
+          label={paired ? undefined : title}
           disabled={busy || !!draft}
         />
       ) : null}
@@ -260,7 +289,7 @@ export function PhotoCard({
           {!current ? <Copy muted>Optional · You can add a photo later.</Copy> : null}
           <Button
             icon="camera"
-            title={current ? 'Retake photo' : 'Take photo'}
+            title={current ? 'Retake photo' : paired ? 'Take our new photo' : 'Take photo'}
             disabled={busy}
             onPress={() => save('camera')}
           />
@@ -272,6 +301,7 @@ export function PhotoCard({
           />
         </View>
       ) : null}
+      {action?.(!!current || !!draft)}
       {onContinue && !current ? (
         <Button title="Continue without photo" onPress={onContinue} />
       ) : null}

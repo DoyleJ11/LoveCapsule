@@ -1,9 +1,8 @@
-import type { Discovery } from '../../types/adventure';
+import type { Discovery, PhotoTarget, AdventurePhoto } from '../../types/adventure';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Picker from 'expo-image-picker';
 import { CryptoDigestAlgorithm, digest, randomUUID } from 'expo-crypto';
 import { compressImage } from '../../lib/storage';
-import type { AdventurePhoto } from '../../types/adventure';
 import { type Draft, upload } from './api';
 
 export type LocalPhoto = Draft & { file: File };
@@ -52,10 +51,10 @@ export async function capture(scope: string, camera: boolean, previous?: Adventu
   return stage(scope, jpeg, previous);
 }
 
-export async function sendPhoto(run: Discovery, local: LocalPhoto) {
+export async function sendPhoto(run: Discovery, target: PhotoTarget, local: LocalPhoto) {
   check(local.file);
   const bytes = await local.file.bytes();
   const hash = await digest(CryptoDigestAlgorithm.SHA256, bytes);
   const sha = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
-  return upload(run, local, bytes.buffer, sha);
+  return upload(run, target, local, bytes.buffer, sha);
 }
