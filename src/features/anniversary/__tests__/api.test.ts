@@ -298,3 +298,29 @@ it.each([
   );
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it('uses dedicated read-only access for the discovered live organizer and denies writes', async () => {
+  const organizer = { ...live, organizer: true };
+  const page = { ...organizer, available: true, revision: 2, version: 8 };
+  rpc
+    .mockResolvedValueOnce(result(page))
+    .mockResolvedValueOnce(result({ ...page, organizer: false }));
+  await expect(read(organizer, 'dinner')).resolves.toEqual(page);
+  expect(rpc).toHaveBeenCalledWith('adventure_scrapbook', {
+    p_run: live.run,
+    p_mode: 'live',
+    p_chapter: 'dinner',
+  });
+  await expect(read(organizer)).rejects.toBeInstanceOf(Denied);
+  await expect(upload(organizer, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Denied);
+  await expect(editPhoto(organizer, { id: 'photo', version: 1 }, null)).rejects.toBeInstanceOf(
+    Denied
+  );
+  expect(rpc).toHaveBeenCalledTimes(2);
+  invoke.mockResolvedValueOnce(result({ url: link, expiresIn: 300 }));
+  await sign(organizer, 'photo');
+  expect(invoke).toHaveBeenCalledWith(
+    'adventure-media?mode=live&run=second&id=photo&view=book',
+    expect.objectContaining({ method: 'POST' })
+  );
+});

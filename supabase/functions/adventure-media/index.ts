@@ -18,12 +18,11 @@ Deno.serve((req) =>
       return !error && !!data.user;
     },
     authorize: async (token, i) => {
-      const { data, error } = await caller(token).rpc("adventure_asset", {
-        p_run: i.run,
-        p_mode: i.mode,
-        p_id: i.id,
-        p_upload: i.upload,
-      });
+      const db = caller(token);
+      const target = { p_run: i.run, p_mode: i.mode, p_id: i.id };
+      const { data, error } = i.shared
+        ? await db.rpc("adventure_scrapbook_asset", target)
+        : await db.rpc("adventure_asset", { ...target, p_upload: i.upload });
       if (error && error.code !== "42501") throw error;
       return error ? null : data;
     },

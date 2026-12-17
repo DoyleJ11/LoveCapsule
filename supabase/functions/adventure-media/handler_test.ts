@@ -121,3 +121,34 @@ Deno.test("lost upload reply accepts only a matching immutable duplicate", async
   assert(duplicate({ statusCode: "KeyAlreadyExists", message: "" }));
   assert(!duplicate({ statusCode: "400", message: "Bad request" }));
 });
+
+Deno.test("the shared book only signs live reads and rechecks membership after signing", async () => {
+  const { calls, services } = fixture();
+  const book = (mode: string, method = "POST") =>
+    new Request(
+      "https://example.test/?view=book&run=" + id + "&id=" + id + "&mode=" +
+        mode,
+      { method, headers: { authorization: "Bearer ok" } },
+    );
+  for (const req of [book("preview"), book("live", "PUT")]) {
+    assert((await (await handleMedia(req, services)).json()).error);
+  }
+  assert(calls.length === 0);
+  let revoked = false;
+  services.authorize = async (_, i) => {
+    assert(i.shared && !i.upload && i.mode === "live");
+    calls.push("shared");
+    return revoked ? null : asset;
+  };
+  assert(
+    (await (await handleMedia(book("live"), services)).json()).expiresIn ===
+      300,
+  );
+  assert(calls.join() === "shared,sign,shared");
+  services.sign = async () => {
+    revoked = true;
+    return "expired";
+  };
+  const failed = await (await handleMedia(book("live"), services)).json();
+  assert(failed.error && !failed.url);
+});

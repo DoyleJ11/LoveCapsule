@@ -13,7 +13,7 @@ export default function Visit() {
   const current = useRun(run);
   if (
     !current ||
-    (current.run.organizer && current.run.mode === 'live') ||
+    (current.run.organizer && current.run.mode === 'live' && view !== 'book') ||
     (chapter !== undefined && !isStop(chapter))
   ) {
     return <Button title="Return to anniversary" onPress={() => router.replace('/anniversary')} />;

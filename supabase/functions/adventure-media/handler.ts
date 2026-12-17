@@ -3,6 +3,7 @@ type Intent = {
   mode: "live" | "preview";
   id: string;
   upload: boolean;
+  shared: boolean;
 };
 type Asset = { path: string; bytes: number; sha256: string; mime: string };
 export interface Services {
@@ -87,7 +88,17 @@ export async function handleMedia(request: Request, services: Services) {
     ) {
       return reply({ error: "Invalid request" });
     }
-    const intent: Intent = { run, mode, id, upload: request.method === "PUT" };
+    const shared = params.get("view") === "book";
+    if (shared && (request.method !== "POST" || mode !== "live")) {
+      return reply({ error: "Unavailable" });
+    }
+    const intent: Intent = {
+      run,
+      mode,
+      id,
+      upload: request.method === "PUT",
+      shared,
+    };
     const asset = await services.authorize(token, intent);
     if (
       !asset || !asset.path.startsWith("a/") || !uuid.test(asset.path.slice(2))

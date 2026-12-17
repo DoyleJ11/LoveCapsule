@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button } from '../../components/Button';
 import type { Discovery, AdventureChapter } from '../../types/adventure';
-import { Denied, LocationError, read, visit, type Visit } from './api';
+import { Denied, LocationError, read, sharedBook, visit, type Visit } from './api';
 import { Card, Copy, Heading, styles, useColors } from './cards';
 import { PhotoCard } from './PhotoCard';
 import { Memories } from './Memories';
@@ -13,15 +13,7 @@ import { useProgress } from './useProgress';
 import { Stops } from './StopList';
 import { progress, titles } from './stops';
 
-function completedAt(at: string) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Vancouver',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(at));
-}
+import { BookIndex, MemoryHeader, QuizMemory, memoryTime } from './Scrapbook';
 
 type Props = {
   owner: string;
@@ -36,8 +28,11 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const load = useCallback((signal: AbortSignal) => read(run, chapterId, signal), [run, chapterId]);
   const { status, offline, locked, lastSync, refresh, deny, focused, active } = useProgress(load);
   const chapter = chapterId ? status?.chapters?.[chapterId] : undefined;
-  const [choice, setChoice] = useState(startInBook);
-  const book = choice ?? (!chapterId && !!status?.scrapbook);
+  const shared = sharedBook(run);
+  // An earlier switch to the map must not override a newly opened finale.
+  const defaultBook = chapterId ? !!startInBook : !!status?.scrapbook;
+  const [choice, setChoice] = useState<{ book: boolean; defaultBook: boolean }>();
+  const book = shared || (choice?.defaultBook === defaultBook ? choice.book : defaultBook);
   const [later, setLater] = useState(false);
   const [busy, setBusy] = useState<Visit['action']>();
   const [error, setError] = useState('');
@@ -45,7 +40,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const [opening, setOpening] = useState(false);
   const scroll = useRef<ScrollView>(null);
   function toggle(next: boolean) {
-    setChoice(next);
+    setChoice({ book: next, defaultBook });
     setLater(false);
     setError('');
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -59,7 +54,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     try {
       const receipt = await visit(run, chapterId, intent);
       await refresh(receipt.version);
-      if (intent.action === 'done') toggle(true);
+      if (intent.action === 'done' || (intent.action === 'open' && finale)) toggle(true);
     } catch (e) {
       if (e instanceof Denied) deny();
       else
@@ -111,6 +106,11 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               ? 'Waiting for a connection.'
               : 'Checking access…'}
         </Copy>
+      ) : shared && !status.beganAt ? (
+        <Card>
+          <Heading>Our scrapbook</Heading>
+          <Copy>Memories will appear once your partner begins the adventure.</Copy>
+        </Card>
       ) : !status.beganAt ? (
         <Card>
           <Heading>Our anniversary</Heading>
@@ -129,52 +129,69 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
         <>
           <View style={styles.nav}>
             {chapterId ? <Button title="All stops" icon="arrow-left" onPress={back} /> : null}
-            <Button
-              title={book ? (chapterId ? 'Visit chapter' : 'Adventure') : 'Scrapbook'}
-              icon={book ? 'map' : 'book'}
-              onPress={() => toggle(!book)}
-            />
+            {shared ? (
+              <Copy muted>Shared scrapbook · View only</Copy>
+            ) : (
+              <Button
+                title={book ? (chapterId ? 'Visit chapter' : 'Adventure') : 'Scrapbook'}
+                icon={book ? 'map' : 'book'}
+                onPress={() => toggle(!book)}
+              />
+            )}
           </View>
           {!chapterId ? (
-            <Stops chapters={status.chapters} open={(id) => open(id, book)} book={book} />
+            book ? (
+              <BookIndex chapters={status.chapters} shared={shared} open={(id) => open(id, true)} />
+            ) : (
+              <Stops chapters={status.chapters} open={(id) => open(id, false)} />
+            )
           ) : !chapter ? (
             <Copy>This stop isn’t available. Refresh to try again.</Copy>
           ) : (
             <>
-              {book ? <Heading>Our scrapbook</Heading> : null}
-              <Card>
-                <Heading>
-                  {chapter.order} · {titles[chapterId]}
-                </Heading>
-                <Copy muted>{progress(chapter)}</Copy>
-                {chapter.completion ? (
-                  <Copy>Completed · {completedAt(chapter.completion.at)} Vancouver</Copy>
-                ) : null}
-                {chapter.message ? <Copy>{chapter.message}</Copy> : null}
-                {!chapter.location && !(finale && chapter.canOpen) && !book ? (
-                  <View style={styles.group}>
-                    <Copy>
-                      {bypass
-                        ? 'You can check in without location.'
-                        : chapterId === 'dinner'
-                          ? 'Check in at dinner or return at 8:15 PM Vancouver time on December 20. You can open the finale then, even without location access.'
-                          : 'Check your location once at this stop. We won’t track your walk.'}
-                    </Copy>
-                    <Button
-                      title="Check arrival"
-                      variant="primary"
-                      disabled={!!busy}
-                      loading={busy === 'arrive'}
-                      onPress={() =>
-                        act({ action: 'arrive', radius: bypass ? undefined : chapter.pin.radiusM })
-                      }
-                    />
-                  </View>
-                ) : null}
-                {book && !chapter.message ? <Copy>Visit this stop to start a memory.</Copy> : null}
-              </Card>
+              {book ? (
+                <MemoryHeader id={chapterId} chapter={chapter} shared={shared} />
+              ) : (
+                <Card>
+                  <Heading>
+                    {chapter.order} · {titles[chapterId]}
+                  </Heading>
+                  <Copy muted>{progress(chapter)}</Copy>
+                  {chapter.completion ? (
+                    <Copy>Completed · {memoryTime(chapter.completion.at)}</Copy>
+                  ) : null}
+                  {chapter.message ? <Copy>{chapter.message}</Copy> : null}
+                  {!chapter.location && !(finale && chapter.canOpen) ? (
+                    <View style={styles.group}>
+                      <Copy>
+                        {bypass
+                          ? 'You can check in without location.'
+                          : chapterId === 'dinner'
+                            ? 'Check in at dinner or return at 8:15 PM Vancouver time on December 20. You can open the finale then, even without location access.'
+                            : 'Check your location once at this stop. We won’t track your walk.'}
+                      </Copy>
+                      <Button
+                        title="Check arrival"
+                        variant="primary"
+                        disabled={!!busy}
+                        loading={busy === 'arrive'}
+                        onPress={() =>
+                          act({
+                            action: 'arrive',
+                            radius: bypass ? undefined : chapter.pin.radiusM,
+                          })
+                        }
+                      />
+                    </View>
+                  ) : null}
+                </Card>
+              )}
               {chapterId === 'white-rock' && chapter.questions ? (
-                <Quiz sync={sync} chapter={chapter} book={book} />
+                book ? (
+                  <QuizMemory chapter={chapter} shared={shared} />
+                ) : (
+                  <Quiz sync={sync} chapter={chapter} />
+                )
               ) : null}
               {chapterId === 'white-rock' && chapter.photos && (book || !later) ? (
                 <PhotoCard
@@ -191,13 +208,20 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               {chapterId !== 'white-rock' && !finale && chapter.photos ? (
                 <Memories sync={sync} id={chapterId} chapter={chapter} book={book} />
               ) : null}
-              {chapter.canOpen && chapterId !== 'head-spa' ? (
+              {chapter.canOpen && (!shared || revealed) && chapterId !== 'head-spa' ? (
                 <Card>
                   {revealed ? (
                     <RevealNote animate={opening}>
                       <Heading>
-                        {revealed.sender ? 'From ' + revealed.sender : 'A message for you'}
+                        {finale && book
+                          ? 'One last thing…'
+                          : revealed.sender
+                            ? 'From ' + revealed.sender
+                            : 'A message for you'}
                       </Heading>
+                      {finale && book && revealed.sender ? (
+                        <Copy muted>From {revealed.sender}</Copy>
+                      ) : null}
                       {revealed.description ? <Copy>{revealed.description}</Copy> : null}
                       {finale && revealed.letter ? <Copy>{revealed.letter}</Copy> : null}
                     </RevealNote>
@@ -219,7 +243,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               {focused && active && revealed ? (
                 <Player key={revealed.id} run={run} id={revealed.id} deny={deny} />
               ) : null}
-              {finale && chapter.canOpen && chapter.photos ? (
+              {finale && (book || chapter.canOpen) && chapter.photos ? (
                 <PhotoCard
                   sync={sync}
                   title="Dinner together"
@@ -227,7 +251,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                   target={{ chapter: 'dinner', slot: 'memory' }}
                 />
               ) : null}
-              {chapter.canDone ? (
+              {!shared && chapter.canDone ? (
                 <Button
                   title="Done"
                   variant="primary"

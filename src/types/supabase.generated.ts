@@ -867,6 +867,14 @@ export type Database = {
         Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
         Returns: Database['public']['Tables']['adventure_runs']['Row'];
       };
+      adventure_scrapbook: {
+        Args: { p_run: string | null; p_mode: string | null; p_chapter?: string | null };
+        Returns: Json;
+      };
+      adventure_scrapbook_asset: {
+        Args: { p_run: string | null; p_mode: string | null; p_id: string | null };
+        Returns: Json;
+      };
       adventure_seed: {
         Args: {
           p_step: string | null;

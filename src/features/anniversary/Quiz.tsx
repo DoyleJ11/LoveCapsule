@@ -5,15 +5,7 @@ import { type Answer, visit } from './api';
 import { Card, Copy, Heading, styles } from './cards';
 import { type Sync, usePending } from './usePending';
 
-export function Quiz({
-  sync,
-  chapter,
-  book,
-}: {
-  sync: Sync;
-  chapter: AdventureVisit;
-  book: boolean;
-}) {
+export function Quiz({ sync, chapter }: { sync: Sync; chapter: AdventureVisit }) {
   const draft = usePending<Answer>(sync, 'answer', (answer) =>
     visit(sync.run, 'white-rock', { action: 'answer', answer })
   );
@@ -58,7 +50,7 @@ export function Quiz({
             />
           )}
         </View>
-      ) : current && !book ? (
+      ) : current && chapter.activity !== 'skipped' && chapter.activity !== 'completed' ? (
         <View style={styles.question}>
           <Copy>{current.text}</Copy>
           {current.options.map((o) => (

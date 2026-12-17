@@ -63,3 +63,21 @@ it('never turns an organizer into the live player or accepts a supplied role or 
     run: preview,
   });
 });
+
+it('admits the live organizer to the book only, using the discovered role even for a forged link', () => {
+  params.mockReturnValue({
+    run: organizer.run,
+    view: 'book',
+    chapter: 'robson',
+    organizer: 'false',
+    mode: 'preview',
+  });
+  const view = render(screen([organizer], <Visit />));
+  expect((Journey as jest.Mock).mock.calls[0][0]).toMatchObject({
+    run: organizer,
+    chapterId: 'robson',
+    startInBook: true,
+  });
+  view.rerender(screen([], <Visit />));
+  expect(view.getByText('Return to anniversary')).toBeTruthy();
+});

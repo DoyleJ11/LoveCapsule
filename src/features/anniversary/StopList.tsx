@@ -112,11 +112,9 @@ function StopMap({ stops, open }: { stops: Stop[]; open: Open }) {
 
 export function Stops({
   chapters,
-  book,
   open,
 }: {
   chapters: Partial<Record<AdventureChapter, AdventureVisit>>;
-  book: boolean;
   open: Open;
 }) {
   const stops = ordered(chapters);
@@ -125,22 +123,18 @@ export function Stops({
   const colors = useColors();
   return (
     <>
-      <Heading>{book ? 'Our scrapbook' : 'Our adventure'}</Heading>
+      <Heading>Our adventure</Heading>
       <Copy>
         {main.filter((s) => s.visit.completion).length} of {main.length} main stops complete
         {bonus ? (bonus.visit.completion ? ' · Bonus complete' : ' · One optional bonus') : ''}
       </Copy>
-      {!book ? (
-        <>
-          <Copy muted>Choose a pin or a stop below. Go in any order.</Copy>
-          <StopMap stops={stops} open={open} />
-        </>
-      ) : null}
+      <Copy muted>Choose a pin or a stop below. Go in any order.</Copy>
+      <StopMap stops={stops} open={open} />
       {stops.map(({ id, visit }) => (
         <Pressable
           key={id}
           accessibilityRole="button"
-          accessibilityLabel={(book ? 'Revisit ' : 'Visit ') + titles[id] + ', ' + progress(visit)}
+          accessibilityLabel={'Visit ' + titles[id] + ', ' + progress(visit)}
           onPress={() => open(id)}
           style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
         >
@@ -149,7 +143,7 @@ export function Stops({
               <Text style={[styles.eyebrow, { color: colors.primaryAction }]}>
                 {visit.bonus ? 'OPTIONAL BONUS' : 'STOP ' + visit.order}
               </Text>
-              <Copy muted>{book ? 'Revisit' : 'Visit'} ›</Copy>
+              <Copy muted>Visit ›</Copy>
             </View>
             <Heading>
               {visit.order} · {titles[id]}

@@ -690,3 +690,186 @@ it.each([false, true])(
     }
   }
 );
+
+const partner = { run: 'shared-run', mode: 'live', organizer: true } as const;
+function sharedScreen(chapterId?: AdventureChapter) {
+  return (
+    <Journey
+      owner="organizer.pair"
+      run={partner}
+      chapterId={chapterId}
+      open={jest.fn()}
+      back={jest.fn()}
+    />
+  );
+}
+
+it('restores the book after a finale received on refresh, even after manually returning to the map', async () => {
+  const stops = {
+    'white-rock': { order: 1, activity: 'skipped', completion: stamp },
+    'head-spa': { order: 2, bonus: true },
+    granville: { order: 3, activity: 'in_progress' },
+    'art-gallery': { order: 4 },
+    robson: { order: 5 },
+    dinner: { order: 6, ...unlocked },
+  };
+  read.mockResolvedValue({ ...base, chapters: stops, scrapbook: false });
+  const open = jest.fn();
+  const view = render(<Journey run={one} owner="user.pair" open={open} back={jest.fn()} />);
+  fireEvent.press(await view.findByText('Scrapbook'));
+  fireEvent.press(view.getByText('Adventure'));
+  expect(view.getByText('Our adventure')).toBeTruthy();
+  read.mockResolvedValue({
+    ...base,
+    version: 2,
+    chapters: { ...stops, dinner: { order: 6, ...revealed } },
+    scrapbook: true,
+  });
+  fireEvent.press(view.getByText('Refresh'));
+  await view.findByText('Our scrapbook');
+  expect(view.getAllByRole('button', { name: /^Revisit / })).toHaveLength(6);
+  expect(view.getByText('1 of 5 main stops complete')).toBeTruthy();
+  expect(view.getByText('Optional stop')).toBeTruthy();
+  expect(view.getByText(/Activity skipped/)).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: /Revisit Granville/ }));
+  expect(open).toHaveBeenCalledWith('granville', true);
+  expect(visit).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it('shows just the saved quiz choices after relaunch and never answers from the scrapbook', async () => {
+  const partial = {
+    ...arrived,
+    activity: 'skipped',
+    completion: stamp,
+    questions: [{ ...questions[0], explanation: 'On our first walk' }, ...questions.slice(1)],
+    responses: { q1: 'b' },
+  };
+  setChapter('white-rock', partial);
+  const first = render(chapterScreen('white-rock', true));
+  await first.findByText('Your choice · Second 1');
+  first.unmount();
+  read.mockResolvedValue({ ...status(partial), revision: 3, now: '2028-04-20T12:00:00Z' });
+  const view = render(chapterScreen('white-rock', true));
+  await view.findByText('On our first walk');
+  expect(view.getByText(/Completed · .*2026.*Vancouver/)).toBeTruthy();
+  expect(view.queryByText('Question 2')).toBeNull();
+  expect(view.queryByText('First 1')).toBeNull();
+  expect(view.getByText(/Activity skipped/)).toBeTruthy();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it.each(['head-spa', 'art-gallery', 'dinner'] as const)(
+  'keeps %s open for photos later without inventing a reveal',
+  async (id) => {
+    setChapter(id, {
+      location: stamp,
+      message: 'A quiet stop',
+      photos: [],
+      activity: 'skipped',
+      completion: stamp,
+      bonus: id === 'head-spa',
+    });
+    const view = render(chapterScreen(id, true));
+    await view.findByText(/You can add a photo later/);
+    expect(view.getByText('A quiet stop')).toBeTruthy();
+    expect(view.getByText('Choose photo')).toBeTruthy();
+    expect(view.queryByText('Play video')).toBeNull();
+    expect(view.queryByText('Continue without photo')).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+  }
+);
+
+it('keeps an unfinished page reachable from the book without exposing locked content', async () => {
+  setChapter('art-gallery', { pin: { radiusM: 120 } });
+  const view = render(chapterScreen('art-gallery', true));
+  await view.findByText('Visit this stop to start a memory.');
+  expect(view.queryByText('Take photo')).toBeNull();
+  fireEvent.press(view.getByText('Visit chapter'));
+  expect(view.getByText('Check arrival')).toBeTruthy();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('shows four saved hunt slots to the organizer without reading drafts or offering edits', async () => {
+  read.mockResolvedValue({
+    ...base,
+    ...partner,
+    chapters: {
+      granville: {
+        ...arrived,
+        prompts: huntPrompts,
+        responses: { silos: 'manual' },
+        activity: 'skipped',
+        photos: [{ ...picture, slot: 'silos' }],
+      },
+    },
+  });
+  const view = render(sharedScreen('granville'));
+  await view.findByLabelText('Find 1');
+  expect(view.getByText('Saved caption')).toBeTruthy();
+  expect(view.getAllByText('No saved photo yet')).toHaveLength(3);
+  expect(view.getAllByText('Skipped')).toHaveLength(3);
+  expect(view.getByText('1 of 4 marked done')).toBeTruthy();
+  expect(view.queryByText('Edit photo')).toBeNull();
+  expect(view.queryByText('Visit chapter')).toBeNull();
+  expect(restore).not.toHaveBeenCalled();
+  expect(encryptedStorage.getItem).not.toHaveBeenCalled();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('rechecks organizer private replay after expiry and clears the shared page on revocation', async () => {
+  read.mockResolvedValue({
+    ...base,
+    ...partner,
+    chapters: {
+      dinner: {
+        ...revealed,
+        photos: [picture],
+        message: 'Our evening',
+        reveal: { ...revealed.reveal, letter: 'For tonight' },
+      },
+    },
+  });
+  const view = render(sharedScreen('dinner'));
+  await view.findByLabelText('Dinner together');
+  expect(view.getByText('For tonight')).toBeTruthy();
+  expect(view.getByText('Saved caption')).toBeTruthy();
+  expect(view.queryByText('Remove photo')).toBeNull();
+  expect(view.queryByLabelText('Photo caption')).toBeNull();
+  expect(restore).not.toHaveBeenCalled();
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  sign.mockResolvedValueOnce('first-link').mockResolvedValueOnce('renewed-link');
+  fireEvent.press(view.getByText('Play video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  act(() => mockEvents.get('statusChange')?.({ status: 'error' }));
+  fireEvent.press(await view.findByText('Retry playback'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(2));
+  expect(mockPlayer.replaceAsync).toHaveBeenLastCalledWith(
+    expect.objectContaining({ uri: 'renewed-link', useCaching: false })
+  );
+  read.mockRejectedValueOnce(new api.Denied());
+  fireEvent.press(view.getByText('Refresh'));
+  await view.findByText(/isn’t available/);
+  expect(view.queryByText('For tonight')).toBeNull();
+  expect(view.queryByText('Saved caption')).toBeNull();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('never lets the live organizer start the adventure or open an unplayed gift', async () => {
+  read.mockResolvedValue({ ...base, ...partner, beganAt: null });
+  const view = render(sharedScreen('dinner'));
+  await view.findByText(/once your partner begins/);
+  expect(view.queryByText('Begin')).toBeNull();
+  read.mockResolvedValue({
+    ...base,
+    ...partner,
+    version: 2,
+    chapters: { dinner: { ...unlocked, photos: [], canDone: true } },
+  });
+  fireEvent.press(view.getByText('Refresh'));
+  await view.findByText(/hasn’t been opened/);
+  expect(view.queryByText('Open my final capsule')).toBeNull();
+  expect(view.queryByText('Done')).toBeNull();
+  expect(view.queryByText('Choose photo')).toBeNull();
+  expect(sign).not.toHaveBeenCalled();
+});

@@ -48,11 +48,17 @@ export async function discover(signal?: AbortSignal) {
 function matches(a: Discovery, b: Discovery) {
   return a.mode === b.mode && a.run === b.run && a.organizer === b.organizer;
 }
+// Discovery selects the surface. Both RPCs independently authorize the caller.
+export function sharedBook(run: Discovery) {
+  return run.mode === 'live' && run.organizer;
+}
 export async function read(run: Discovery, chapter?: AdventureChapter, signal?: AbortSignal) {
-  const request = supabase.rpc('adventure_status', { ...target(run), p_chapter: chapter });
+  const request = supabase.rpc(sharedBook(run) ? 'adventure_scrapbook' : 'adventure_status', {
+    ...target(run),
+    p_chapter: chapter,
+  });
   const status = checked(await (signal ? request.abortSignal(signal) : request));
-  if (!status.available || !matches(status, run) || (run.mode === 'live' && run.organizer))
-    throw new Denied();
+  if (!status.available || !matches(status, run)) throw new Denied();
   return status;
 }
 export async function dashboard(run: Discovery, signal?: AbortSignal) {
@@ -145,7 +151,8 @@ function endpoint(run: Discovery, id: string) {
     '&run=' +
     encodeURIComponent(run.run) +
     '&id=' +
-    encodeURIComponent(id)
+    encodeURIComponent(id) +
+    (sharedBook(run) ? '&view=book' : '')
   );
 }
 function checkMediaAccess(error: unknown, message?: string) {
@@ -199,6 +206,7 @@ export async function upload(
   sha256: string,
   signal?: AbortSignal
 ) {
+  if (sharedBook(run)) throw new Denied();
   const intent = checked(
     await supabase.rpc('adventure_prepare_photo', {
       ...target(run),
@@ -245,6 +253,7 @@ export async function editPhoto(
   photo: Pick<AdventurePhoto, 'id' | 'version'>,
   caption: string | null
 ) {
+  if (sharedBook(run)) throw new Denied();
   return checked(
     await supabase.rpc('adventure_edit_photo', {
       ...target(run),

@@ -146,7 +146,7 @@ class Adventure(unittest.TestCase):
           AND starts_with(proname,'adventure_') AND (has_function_privilege('anon',oid,'execute')
           OR NOT coalesce(proconfig @> ARRAY['search_path=pg_catalog'],false)
           OR (has_function_privilege('authenticated',oid,'execute') AND proname NOT IN
-            ('adventure_dashboard','adventure_list','adventure_visit','adventure_status','adventure_override','adventure_prepare_photo',
+            ('adventure_scrapbook','adventure_scrapbook_asset','adventure_dashboard','adventure_list','adventure_visit','adventure_status','adventure_override','adventure_prepare_photo',
              'adventure_asset','adventure_commit_photo','adventure_edit_photo')))"""), '0')
         sql('SET ROLE anon; SELECT adventure_list()', ok=False)
         sql('UPDATE adventure_events SET published=false', A, ok=False)
@@ -955,3 +955,109 @@ class Adventure(unittest.TestCase):
         rpc('edit_photo', LIVE, 'live', first, 1, 'refreshed')
         photos = {p['id']: p for p in state()['photos']}
         self.assertEqual(photos[first]['caption'], 'refreshed')
+
+    def test_scrapbook_pinned_answers_late_edits_and_independent_finale(self):
+        def page(chapter):
+            return rpc('scrapbook', LIVE, 'live', chapter, user=B)['chapters'][chapter]
+
+        visit('begin')
+        override('location', W)
+        visit('answer', W, '0', 'y')
+        override('skip', W)
+        visit('done', W)
+        completion = state()['completion']
+        visit('arrive', DINNER, sample=sample())
+        self.assertEqual(page(DINNER)['video']['source'], 'arrival')
+        self.assertFalse(status()['scrapbook'])
+        self.assertNotIn('reveal', page(DINNER))
+        rpc('scrapbook_asset', LIVE, 'live', self.chapters[DINNER]['video']['id'], user=B, ok=False)
+        visit('open', DINNER)
+        early = status()
+        self.assertTrue(early['scrapbook'])
+        self.assertEqual([k for k, ch in early['chapters'].items() if ch['completion']], [W])
+        self.assertIsNone(early['chapters']['head-spa']['location'])
+        clock('2028-05-22T14:00:00Z')
+        # Each call opens a new database connection with a fresh authenticated role.
+        later = status(W)
+        self.assertTrue(later['scrapbook'])
+        self.assertEqual(later['revision'], 1)
+        self.assertIsNone(later['chapters'][HUNT]['completion'])
+        before = database_state()
+        shared = rpc('scrapbook', LIVE, 'live', W, user=B)
+        self.assertTrue(shared['scrapbook'])
+        self.assertEqual(shared['revision'], 1)
+        self.assertEqual(shared['chapters'][HUNT]['activity'], 'not_started')
+        self.assertNotIn('message', page(HUNT))
+        self.assertNotIn('reveal', shared['chapters'][DINNER])
+        self.assertEqual(page(DINNER)['reveal']['id'], self.chapters[DINNER]['video']['id'])
+        self.assertEqual(database_state(), before)
+        pier = shared['chapters'][W]
+        self.assertEqual(pier['activity'], 'skipped')
+        self.assertEqual(pier['completion'], completion)
+        self.assertEqual(pier['responses'], {'0':'y'})
+        self.assertEqual(len(pier['questions']), 1)
+        self.assertNotIn('correct', pier['questions'][0])
+        self.assertEqual(pier['questions'][0]['explanation'], 'reason')
+        self.assertEqual(pier['message'], self.chapters[W]['message'])
+        self.assertNotIn('reveal', pier)
+        rpc('scrapbook_asset', LIVE, 'live', self.video, user=B, ok=False)
+        visit('open', W)
+        self.assertEqual(rpc('scrapbook_asset', LIVE, 'live', self.video, user=B)['mime'], 'video/mp4')
+        one = prepare()['id']
+        object_for(one)
+        self.assertEqual(page(W)['photos'], [])
+        rpc('scrapbook_asset', LIVE, 'live', one, user=B, ok=False)
+        rpc('commit_photo', LIVE, 'live', one)
+        rpc('edit_photo', LIVE, 'live', one, 0, 'late caption')
+        newer = prepare(previous=one, version=1)['id']
+        self.assertEqual([p['id'] for p in page(W)['photos']], [one])
+        self.assertNotIn('request', page(W)['photos'][0])
+        self.assertEqual(rpc('scrapbook_asset', LIVE, 'live', one, user=B)['mime'], 'image/jpeg')
+        object_for(newer)
+        receipt = rpc('commit_photo', LIVE, 'live', newer)
+        rpc('scrapbook_asset', LIVE, 'live', one, user=B, ok=False)
+        expect_conflict('edit_photo', LIVE, 'live', one, 1, 'stale')
+        photo = page(W)['photos'][0]
+        self.assertEqual((photo['id'], photo['caption']), (newer, 'late caption'))
+        self.assertTrue(later['now'].startswith('2028-05-22'))
+        self.assertEqual(photo['committedAt'], receipt['committedAt'])
+        rpc('edit_photo', LIVE, 'live', newer, 0, None, True)
+        self.assertEqual(page(W)['photos'], [])
+        self.assertEqual(page(W)['completion'], completion)
+        rpc('scrapbook_asset', LIVE, 'live', newer, user=B, ok=False)
+
+    def test_shared_pages_reject_wrong_role_scope_and_revoke_on_unpair(self):
+        def denied(user, run=LIVE):
+            rpc('scrapbook', run, mode(run), ROBSON, user=user, ok=False)
+            rpc('scrapbook_asset', run, mode(run), original, user=user, ok=False)
+        original = self.chapters[ROBSON]['original']
+        clock(EARLY)
+        self.assertEqual(rpc('scrapbook', LIVE, 'live', ROBSON, user=B), {'available':False})
+        rpc('scrapbook_asset', LIVE, 'live', original, user=B, ok=False)
+        clock(RELEASE)
+        self.assertEqual(rpc('scrapbook', LIVE, 'live', ROBSON, user=B)['chapters'], {})
+        visit('begin')
+        rpc('scrapbook_asset', LIVE, 'live', original, user=B, ok=False)
+        override('location', ROBSON)
+        self.assertEqual(rpc('scrapbook_asset', LIVE, 'live', original, user=B)['mime'], 'image/jpeg')
+        for actor in (A, C, fixture.D):
+            denied(actor)
+        denied(B, SECOND)
+        visit('begin', run=SECOND, user=B)
+        override('location', W, run=SECOND)
+        preview = prepare(run=SECOND, user=B)['id']
+        object_for(preview)
+        rpc('commit_photo', SECOND, 'preview', preview, user=B)
+        rpc('scrapbook_asset', LIVE, 'live', preview, user=B, ok=False)
+        prepare(user=B, ok=False)
+        visit('open', ROBSON, user=B, ok=False)
+        sql('UPDATE adventure_events SET organizer_enabled=false')
+        denied(B)
+        sql('UPDATE adventure_events SET organizer_enabled=true, published=false')
+        denied(B)
+        sql('UPDATE adventure_events SET published=true')
+        sql(f"SELECT request_deletion('{uuid.uuid4()}','unpair','{COUPLE}')", A)
+        denied(B)
+        self.assertEqual(sql(f"SELECT count(*) FROM adventure_media WHERE id='{original}'"),'1')
+        sql(f"SELECT request_deletion('{uuid.uuid4()}','account','{A}')", A)
+        self.assertEqual(sql(f"SELECT count(*) FROM adventure_media WHERE id='{original}'"),'0')

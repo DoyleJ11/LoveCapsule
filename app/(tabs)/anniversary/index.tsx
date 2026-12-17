@@ -42,7 +42,15 @@ export default function Anniversary() {
                 icon="map"
                 onPress={() => router.push({ pathname: '/anniversary/visit', params: { run } })}
               />
-            ) : null}
+            ) : (
+              <Button
+                title="Shared scrapbook"
+                icon="book"
+                onPress={() =>
+                  router.push({ pathname: '/anniversary/visit', params: { run, view: 'book' } })
+                }
+              />
+            )}
             <Button
               title={mode === 'live' ? 'Live controls' : 'Preview controls'}
               icon="wrench"

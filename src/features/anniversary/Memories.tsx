@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
+import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { Button } from '../../components/Button';
 import type { AdventureChapter, AdventureVisit, PhotoTarget } from '../../types/adventure';
-import { type Answer, visit } from './api';
-import { Card, Copy, Heading, styles } from './cards';
+import { type Answer, sharedBook, visit } from './api';
+import { Card, Copy, Heading, styles, useColors } from './cards';
 import { restore } from './photo';
 import { PhotoCard, PrivatePhoto } from './PhotoCard';
 import { usePending, type Sync } from './usePending';
@@ -12,6 +13,7 @@ type Props = { sync: Sync; chapter: AdventureVisit; book: boolean };
 const layout = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 16 },
   tile: { width: '48%', gap: 6 },
+  empty: { alignItems: 'center', justifyContent: 'center' },
 });
 function saved(chapter: AdventureVisit, slot: string) {
   return chapter.photos?.find((p) => p.slot === slot && p.status === 'current');
@@ -105,9 +107,11 @@ function SlotStatus({
 }
 
 function Hunt({ sync, chapter, book }: Props) {
+  const colors = useColors();
   const { prompts = [], responses = {} } = chapter;
   const [editing, edit] = useState<string>();
   const count = prompts.filter((p) => responses[p.id]).length;
+  const shared = sharedBook(sync.run);
   const collage = book || !chapter.location || count === 4 || chapter.activity === 'skipped';
   return (
     <>
@@ -115,7 +119,9 @@ function Hunt({ sync, chapter, book }: Props) {
         <Heading>Granville photo hunt</Heading>
         <Copy>{count} of 4 marked done</Copy>
         <Copy muted>
-          Nothing to buy. Mark each find yourself. You can add or change photos later.
+          {book
+            ? 'Each find keeps its own place, even without a photo.'
+            : 'Nothing to buy. Mark each find yourself. You can add or change photos later.'}
         </Copy>
         {collage ? (
           <View style={layout.grid}>
@@ -126,21 +132,45 @@ function Hunt({ sync, chapter, book }: Props) {
                   <Copy>{text}</Copy>
                   {photo ? (
                     <PrivatePhoto key={photo.id} sync={sync} id={photo.id} label={text} />
+                  ) : book ? (
+                    <View
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
+                      style={[
+                        styles.photo,
+                        layout.empty,
+                        { backgroundColor: colors.surfaceSecondary },
+                      ]}
+                    >
+                      <FontAwesome name="camera" size={22} color={colors.textSecondary} />
+                    </View>
                   ) : null}
-                  {editing !== id ? (
+                  {book ? (
+                    <Copy muted>
+                      {responses[id]
+                        ? 'Marked done'
+                        : chapter.activity === 'skipped'
+                          ? 'Skipped'
+                          : 'Still open'}
+                    </Copy>
+                  ) : null}
+                  {shared && !photo ? <Copy muted>No saved photo yet</Copy> : null}
+                  {!shared && editing !== id ? (
                     <SlotStatus scope={sync.scope} chapter={chapter} slot={id} />
                   ) : null}
                   {photo?.caption ? <Copy>{photo.caption}</Copy> : null}
-                  <Button
-                    accessibilityLabel={
-                      (editing === id ? 'Close' : photo ? 'Edit photo' : 'Add or retry photo') +
-                      ' · ' +
-                      text
-                    }
-                    compact
-                    title={editing === id ? 'Close' : photo ? 'Edit photo' : 'Add or retry photo'}
-                    onPress={() => edit(editing === id ? undefined : id)}
-                  />
+                  {!shared ? (
+                    <Button
+                      accessibilityLabel={
+                        (editing === id ? 'Close' : photo ? 'Edit photo' : 'Add or retry photo') +
+                        ' · ' +
+                        text
+                      }
+                      compact
+                      title={editing === id ? 'Close' : photo ? 'Edit photo' : 'Add or retry photo'}
+                      onPress={() => edit(editing === id ? undefined : id)}
+                    />
+                  ) : null}
                 </View>
               );
             })}
@@ -148,7 +178,7 @@ function Hunt({ sync, chapter, book }: Props) {
         ) : null}
       </Card>
       {prompts.map(({ id, text }) => {
-        if (collage && editing !== id) return null;
+        if (shared || (collage && editing !== id)) return null;
         const target = { chapter: 'granville', slot: id } as const;
         return (
           <PhotoCard
@@ -189,10 +219,14 @@ export function Memories({
   const current = saved(chapter, 'memory');
   const robson = id === 'robson';
   const title = robson
-    ? 'Recreate our photo'
+    ? book
+      ? 'Our rink photo'
+      : 'Recreate our photo'
     : id === 'head-spa'
       ? 'A moment to ourselves'
-      : 'A photo together';
+      : book
+        ? 'At the gallery'
+        : 'A photo together';
   const canAnswer =
     !book &&
     !!chapter.location &&
@@ -227,7 +261,11 @@ export function Memories({
                   label="Our new rink photo"
                 />
               ) : (
-                <Copy muted>Add a new photo whenever you’re ready.</Copy>
+                <Copy muted>
+                  {sharedBook(sync.run)
+                    ? 'No new photo yet.'
+                    : 'Add a new photo whenever you’re ready.'}
+                </Copy>
               )}
             </View>
           </View>

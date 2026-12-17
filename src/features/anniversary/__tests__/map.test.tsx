@@ -33,7 +33,7 @@ for (const id of ids.slice().reverse()) {
 }
 it('keeps all numbered pins and list entries ordered while intentionally selecting just one overlapping stop', () => {
   const open = jest.fn();
-  const view = render(<Stops chapters={chapters} book={false} open={open} />);
+  const view = render(<Stops chapters={chapters} open={open} />);
   const markers = view.UNSAFE_getAllByType('Marker' as never);
   expect(markers.map((m) => m.props.identifier)).toEqual(ids);
   expect(markers.map((m) => m.props.title)).toEqual(ids.map((id, i) => i + 1 + ' · ' + titles[id]));
@@ -55,7 +55,7 @@ it('leaves the list and retry usable if the native map fails', () => {
   const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     mockBroken = true;
-    const view = render(<Stops chapters={chapters} book={false} open={open} />);
+    const view = render(<Stops chapters={chapters} open={open} />);
     expect(view.getByText(/Map unavailable/)).toBeTruthy();
     fireEvent.press(view.getByRole('button', { name: /Visit The Mackenzie/ }));
     expect(open).toHaveBeenCalledWith('dinner');

@@ -18,7 +18,7 @@ export type AdventurePhoto = {
   status: 'current' | 'pending';
   version: number;
   caption: string;
-  request: string;
+  request?: string; // Never returned in the shared read-only scrapbook.
   committedAt: string | null;
 };
 export type AdventureVisit = {
@@ -108,6 +108,8 @@ export type AdventureResults = {
   adventure_dashboard: Dashboard;
   adventure_list: Discovery[];
   adventure_status: AdventureStatus;
+  adventure_scrapbook: AdventureStatus;
+  adventure_scrapbook_asset: AdventureResults['adventure_asset'];
   adventure_visit: Receipt;
   adventure_override: Receipt & { changes: OverrideChanges };
   adventure_prepare_photo: Receipt & {

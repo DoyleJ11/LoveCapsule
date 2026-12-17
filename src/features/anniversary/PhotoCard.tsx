@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Alert, Image, TextInput, View } from 'react-native';
 import { Button } from '../../components/Button';
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
-import { Conflict, Denied, editPhoto, sign } from './api';
+import { Conflict, Denied, editPhoto, sharedBook, sign } from './api';
 import { Card, Copy, Heading, styles, useColors } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
+import { memoryTime } from './Scrapbook';
 import { usePending, type Sync } from './usePending';
 
 type PhotoProps = { sync: Sync; id: string; label: string };
@@ -87,6 +88,7 @@ function KeptPhoto({
     <View style={styles.group}>
       {label ? <PrivatePhoto sync={sync} id={photo.id} label={label} /> : null}
       <Copy muted>Saved in your scrapbook</Copy>
+      {photo.committedAt ? <Copy muted>Added · {memoryTime(photo.committedAt)}</Copy> : null}
       <TextInput
         value={caption}
         onChangeText={(text) =>
@@ -124,15 +126,7 @@ function KeptPhoto({
   );
 }
 
-export function PhotoCard({
-  sync,
-  photos = [],
-  target,
-  title,
-  paired = false,
-  action,
-  onContinue,
-}: {
+type CardProps = {
   sync: Sync;
   photos?: AdventurePhoto[];
   target: PhotoTarget;
@@ -140,7 +134,37 @@ export function PhotoCard({
   paired?: boolean;
   action?: (hasPhoto: boolean) => ReactNode;
   onContinue?: () => void;
-}) {
+};
+
+export function PhotoCard(props: CardProps) {
+  if (!sharedBook(props.sync.run)) return <EditablePhoto {...props} />;
+  const { sync, target, photos, title, paired } = props;
+  const saved = photos?.find((p) => p.slot === target.slot && p.status === 'current');
+  return (
+    <Card>
+      <Heading>{title}</Heading>
+      {saved ? (
+        <>
+          {!paired ? <PrivatePhoto sync={sync} id={saved.id} label={title} /> : null}
+          {saved.caption ? <Copy>{saved.caption}</Copy> : null}
+          {saved.committedAt ? <Copy muted>Added · {memoryTime(saved.committedAt)}</Copy> : null}
+        </>
+      ) : (
+        <Copy muted>No saved photo yet</Copy>
+      )}
+    </Card>
+  );
+}
+
+function EditablePhoto({
+  sync,
+  photos = [],
+  target,
+  title,
+  paired = false,
+  action,
+  onContinue,
+}: CardProps) {
   const current = photos.find((p) => p.status === 'current' && p.slot === target.slot);
   const [draft, setDraft] = useState<LocalPhoto>();
   const [loaded, setLoaded] = useState(false);
