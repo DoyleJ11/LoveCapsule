@@ -44,7 +44,7 @@ export function Sessions({
   refresh: () => void;
 }) {
   return (
-    <Page title="Controls" right={{ title: 'Refresh', icon: 'refresh', onPress: refresh }}>
+    <Page title="Controls" refresh={refresh}>
       <View style={styles.middle}>
         <Label>December 20, 2026</Label>
         <Heading>Choose a session</Heading>
@@ -57,7 +57,12 @@ export function Sessions({
                 title={mode === 'live' ? 'Live controls' : 'Preview controls'}
                 icon="wrench"
                 variant={mode === 'live' ? 'primary' : 'secondary'}
-                onPress={() => router.push({ pathname: '/anniversary/controls', params: { run } })}
+                onPress={() =>
+                  router.push({
+                    pathname: '/anniversary/controls',
+                    params: { run },
+                  })
+                }
               />
             );
             return (
@@ -79,14 +84,22 @@ export function Sessions({
                   <Button
                     title="Play preview"
                     icon="map"
-                    onPress={() => router.push({ pathname: '/anniversary/visit', params: { run } })}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/anniversary/visit',
+                        params: { run },
+                      })
+                    }
                   />
                 ) : (
                   <Button
                     title="Shared scrapbook"
                     icon="book"
                     onPress={() =>
-                      router.push({ pathname: '/anniversary/visit', params: { run, view: 'book' } })
+                      router.push({
+                        pathname: '/anniversary/visit',
+                        params: { run, view: 'book' },
+                      })
                     }
                   />
                 )}

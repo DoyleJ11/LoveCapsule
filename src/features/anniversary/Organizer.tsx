@@ -32,7 +32,7 @@ const labels: Record<RecoveryAction, string> = {
   location: 'Unlock location',
   skip: 'Skip activity',
   complete_activity: 'Complete activity without photo',
-  complete: 'Mark chapter complete',
+  complete: 'Complete chapter manually',
   repair: 'Repair progress',
   reveal: 'Reveal video',
   enable_now: 'Enable anniversary now',
@@ -81,7 +81,11 @@ export function Organizer({ owner, run, onReset }: Props) {
   const { status, offline, locked, lastSync, refresh, deny } = useProgress(load);
   if (!status)
     return (
-      <Page title="Recovery" left={{ title: 'Sessions', icon: 'chevron-left', onPress: onReset }}>
+      <Page
+        title="Recovery"
+        refresh={() => refresh()}
+        left={{ title: 'Sessions', icon: 'chevron-left', onPress: onReset }}
+      >
         <View style={styles.middle}>
           <Heading center>
             {locked
@@ -90,7 +94,7 @@ export function Organizer({ owner, run, onReset }: Props) {
                 ? 'Reconnect and retry.'
                 : 'Checking organizer access…'}
           </Heading>
-          <Button title="Refresh" onPress={() => refresh()} />
+          {offline ? <Button title="Retry connection" onPress={() => refresh()} /> : null}
         </View>
       </Page>
     );
@@ -212,7 +216,12 @@ function Actions({
       {status.recent.length ? (
         status.recent.map((row, i) => (
           <View key={i}>
-            <Copy>{description({ action: row.action, chapter: row.chapter ?? undefined })}</Copy>
+            <Copy>
+              {description({
+                action: row.action,
+                chapter: row.chapter ?? undefined,
+              })}
+            </Copy>
             <Copy muted>
               {new Date(row.at).toLocaleTimeString()} · Version {row.version} ·{' '}
               {Object.keys(
@@ -265,7 +274,7 @@ function Actions({
         icon: 'chevron-left',
         onPress: cancel,
       }}
-      right={{ title: 'Refresh', icon: 'refresh', onPress: () => sync.refresh() }}
+      refresh={() => sync.refresh()}
     >
       <View style={styles.nav}>
         <Status icon={preview ? 'eye' : 'shield'} good={preview} warning={!preview}>
@@ -370,7 +379,11 @@ function Actions({
               onPress={() => {
                 const { version, ...action } = proposal;
                 if (version !== status.version) return;
-                const intent = { ...action, confirm: true, request: randomUUID() };
+                const intent = {
+                  ...action,
+                  confirm: true,
+                  request: randomUUID(),
+                };
                 setResult(action);
                 review(undefined);
                 setRepair(undefined);

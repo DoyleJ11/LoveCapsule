@@ -11,9 +11,11 @@ export function Player({
   id,
   deny,
   onPlayback,
+  onEnded,
   label = 'Play video',
 }: {
   onPlayback?: () => void;
+  onEnded?: () => void;
   label?: string;
   run: Discovery;
   id: string;
@@ -30,6 +32,11 @@ export function Player({
   const access = useRef<AbortController | null>(null);
   const position = useRef(0);
   const loading = useRef(false);
+  const started = useRef(false);
+  const ended = useRef(onEnded);
+  useLayoutEffect(() => {
+    ended.current = onEnded;
+  }, [onEnded]);
   useLayoutEffect(() => {
     const controller = new AbortController();
     access.current = controller;
@@ -43,9 +50,17 @@ export function Player({
       if (!loading.current && e.currentTime > 0) position.current = e.currentTime;
     });
     const error = player.addListener('statusChange', (e) => {
-      if (e.status === 'error' && !controller.signal.aborted) setPhase('failed');
+      if (e.status === 'error' && !controller.signal.aborted) {
+        started.current = false;
+        setPhase('failed');
+      }
     });
-    const end = player.addListener('playToEnd', () => setPhase('ended'));
+    const end = player.addListener('playToEnd', () => {
+      if (!started.current || controller.signal.aborted) return;
+      started.current = false;
+      setPhase('ended');
+      ended.current?.();
+    });
     return () => {
       controller.abort();
       player.pause();
@@ -61,18 +76,26 @@ export function Player({
     if (loading.current || !signal || signal.aborted) return;
     if (phase !== 'failed') position.current = 0;
     loading.current = true;
+    started.current = false;
     player.pause();
     onPlayback?.();
     setPhase('loading');
     try {
       const uri = await sign(run, id, signal);
       if (signal.aborted) return;
-      await player.replaceAsync({ uri, useCaching: false, contentType: 'progressive' });
+      await player.replaceAsync({
+        uri,
+        useCaching: false,
+        contentType: 'progressive',
+      });
       if (signal.aborted) return;
       if (player.status === 'error') throw new Error('Stream unavailable');
       if (position.current > 0) player.currentTime = position.current;
       setPhase('ready');
-      if (AppState.currentState === 'active') player.play();
+      if (AppState.currentState === 'active') {
+        player.play();
+        started.current = true;
+      }
     } catch (e) {
       if (signal.aborted) return;
       if (e instanceof Denied) deny();
@@ -99,9 +122,6 @@ export function Player({
           ) : (
             <VideoView style={styles.video} player={player} nativeControls contentFit="contain" />
           )}
-          <Copy muted>
-            Tap the player to pause or skip ahead. Check your volume and headphones for sound.
-          </Copy>
         </View>
       ) : null}
       <Button
@@ -119,11 +139,6 @@ export function Player({
         variant="primary"
         onPress={play}
       />
-      {phase === 'idle' && label === 'Play video' ? (
-        <Copy muted center>
-          Check your volume or put on headphones.
-        </Copy>
-      ) : null}
     </View>
   );
 }

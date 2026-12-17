@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo, Animated, AppState, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, RefreshControl, View } from 'react-native';
 import { Button } from '../cards';
 import { Journey } from '../Journey';
 import { useState } from 'react';
@@ -108,6 +108,16 @@ async function openPier(view: ReturnType<typeof render>) {
   fireEvent.press(await view.findByRole('button', { name: /^(Visit|Revisit) White Rock Pier/ }));
   await view.findByText(/^(Stops|All pages)$/);
 }
+function renderedContent(view: ReturnType<typeof render>) {
+  // The native refresh element contains circular React references. Only inspect rendered content.
+  return JSON.stringify(view.toJSON(), (key, value) =>
+    key === 'refreshControl' ? undefined : value
+  );
+}
+
+function pull(v: ReturnType<typeof render>) {
+  fireEvent(v.UNSAFE_getByType(RefreshControl), 'refresh');
+}
 const local = { request: 'op', file: { uri: 'file:///draft.jpg', delete: jest.fn() } };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -135,7 +145,7 @@ it('keeps a locked release neutral and requests a fix only after choosing the st
   const view = render(screen());
   await view.findByText(/isn’t available/);
   expect(view.queryByText(/Pier/)).toBeNull();
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   fireEvent.press(await view.findByText('Begin our adventure'));
   await openPier(view);
   expect(visit).toHaveBeenCalledTimes(1);
@@ -171,7 +181,10 @@ it('restores an unsent choice after remount, shows the explanation only after re
   );
   fireEvent.press(retry);
   await next.findByText('Remember this?');
+  expect(next.queryByText('Question 2')).toBeNull();
+  fireEvent.press(next.getByText('Next question'));
   expect(next.getByText('Question 2')).toBeTruthy();
+  expect(next.queryByText('Remember this?')).toBeNull();
   expect(visit.mock.calls[0]).toEqual(visit.mock.calls[1]);
   expect(memory.size).toBe(0);
 });
@@ -180,7 +193,7 @@ it('keeps remote reveal separate from arrival, opening, playback and Done. Retry
   const view = render(screen());
   await openPier(view);
   expect(view.getByText('Check arrival')).toBeTruthy();
-  expect(JSON.stringify(view.toJSON())).not.toContain('Someone special');
+  expect(renderedContent(view)).not.toContain('Someone special');
   expect(view.queryByText('Mark chapter complete')).toBeNull();
   read.mockResolvedValue(status({ ...revealed, pin: { radiusM: 50 } }, 3));
   fireEvent.press(view.getByText('Open video'));
@@ -210,14 +223,22 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   expect(local.file.delete).not.toHaveBeenCalled();
   (restore as jest.Mock).mockReturnValue(local);
   fireEvent.press(view.getByText('Continue without photo'));
-  expect(view.getByText('Add or retry photo')).toBeTruthy();
+  expect(view.queryByText('Retry upload')).toBeNull();
+  expect(view.getByText('A message for you')).toBeTruthy();
   read.mockResolvedValue(status({ ...done, ...revealed }, 3));
   fireEvent.press(view.getByText('Open video'));
   await view.findByText('Play video');
   read.mockResolvedValue(status({ ...done, ...revealed, completion: stamp, canDone: false }, 4));
-  fireEvent.press(view.getByText('Mark chapter complete'));
+  expect(view.queryByText('Mark chapter complete')).toBeNull();
+  fireEvent.press(view.getByText('Play video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  expect(visit).not.toHaveBeenCalledWith(one, 'white-rock', { action: 'done' });
+  act(() => mockEvents.get('playToEnd')!({}));
+  await waitFor(() => expect(visit).toHaveBeenCalledWith(one, 'white-rock', { action: 'done' }));
+  fireEvent.press(view.getByText('Return to chapter'));
+  fireEvent.press(view.getByText('Scrapbook'));
   await view.findByText('All pages');
-  expect(view.getByText(/Completed · .*Vancouver/)).toBeTruthy();
+  expect(view.queryByText(/Completed · .*Vancouver/)).toBeNull();
   expect(view.getByText('Retry upload')).toBeTruthy();
   expect(local.file.delete).not.toHaveBeenCalled();
   read.mockResolvedValue(
@@ -242,7 +263,7 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
     )
   );
   sign.mockResolvedValue('fixture');
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await waitFor(() => expect(local.file.delete).toHaveBeenCalledTimes(1));
   expect(view.getByText('Pier')).toBeTruthy();
   expect(view.queryByText('Retry upload')).toBeNull();
@@ -264,13 +285,13 @@ it('rejects older snapshots, removes content on denial and ignores late results 
   fireEvent.press(await view.findByText('Scrapbook'));
   await openPier(view);
   await act(async () => {
-    fireEvent.press(view.getByText('Refresh'));
+    pull(view);
   });
-  expect(view.getByText('From Someone special')).toBeTruthy();
-  fireEvent.press(view.getByText('Refresh'));
+  expect(view.getByText('Morning walk')).toBeTruthy();
+  pull(view);
   await view.findByText(/isn’t available/);
   expect(view.queryByText('Morning walk')).toBeNull();
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   const pendingRead = read.mock.calls.at(-1)[2];
   view.rerender(screen('two'));
   expect(pendingRead.aborted).toBe(true);
@@ -336,7 +357,8 @@ it('checks the server at dinner even if the device calendar is wrong', async () 
     expect(read).toHaveBeenCalledTimes(1);
     await act(async () => jest.advanceTimersByTime(1));
     expect(view.getByText('Open my final capsule')).toBeTruthy();
-    expect(view.getByText('Ready at 8:15 PM')).toBeTruthy();
+    expect(view.queryByText('Ready at 8:15 PM')).toBeNull();
+    expect(view.queryByText('Check arrival')).toBeNull();
     expect(visit).not.toHaveBeenCalled();
     view.unmount();
   } finally {
@@ -430,7 +452,7 @@ it('keeps a typed caption when local storage is full or a newer edit arrives', a
     { ...unlocked, photos: [{ ...picture, version: 1, caption: 'Other session' }] },
     3
   );
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await view.findByText(/Other session/);
   expect(view.queryByText('Save caption')).toBeNull();
   expect(api.editPhoto).not.toHaveBeenCalled();
@@ -522,7 +544,7 @@ it('attests all four finds independently, including an upload failure, and prese
   (capture as jest.Mock).mockResolvedValueOnce(local);
   (sendPhoto as jest.Mock).mockRejectedValueOnce(new Error('offline'));
   const view = render(chapterScreen('granville'));
-  await view.findByText('0 of 4 marked done');
+  await view.findByText('Granville Island / 0 of 4');
   expect(view.queryByText('Open video')).toBeNull();
   fireEvent.press(view.getByText('Find 1'));
   await waitFor(() => expect(view.getByText('Take photo')).toBeEnabled());
@@ -545,10 +567,7 @@ it('attests all four finds independently, including an upload failure, and prese
   );
   const responses: Record<string, string> = {};
   for (const [i, p] of huntPrompts.entries()) {
-    if (i) {
-      fireEvent.press(view.getByText('Back to finds'));
-      fireEvent.press(view.getByText('Find ' + (i + 1)));
-    }
+    if (i) fireEvent.press(view.getByText('Find ' + (i + 1)));
     const label = i ? 'Mark done without photo' : 'Mark done with photo';
     const button = view.getAllByText(label)[0];
     await waitFor(() => expect(button).toBeEnabled());
@@ -567,20 +586,21 @@ it('attests all four finds independently, including an upload failure, and prese
       3 + i
     );
     fireEvent.press(button);
-    if (i === 3) await view.findByText('4 of 4 marked done');
-    else await view.findByText('Marked done');
+    if (i === 3) await view.findByText('View message');
+    else await view.findByText('Granville Island / ' + (i + 1) + ' of 4');
     expect(visit).toHaveBeenLastCalledWith(one, 'granville', {
       action: 'answer',
       answer: { question: p.id, option: responses[p.id] },
     });
   }
   expect(view.getByText('View message')).toBeTruthy();
-  expect(view.getByText('Mark chapter complete')).toBeTruthy();
+  expect(view.queryByText('Mark chapter complete')).toBeNull();
   expect(view.getByText('Saved caption')).toBeTruthy();
-  expect(view.getAllByText('No saved photo yet')).toHaveLength(2);
+  expect(view.getAllByText('Add photo')).toHaveLength(3);
+  expect(view.queryByText('Marked done')).toBeNull();
   expect(view.getByText('Waiting to upload from this phone')).toBeTruthy();
   expect(local.file.delete).not.toHaveBeenCalled();
-  fireEvent.press(view.getByRole('button', { name: 'Add or retry photo · Find 1' }));
+  fireEvent.press(view.getByRole('button', { name: 'Add photo · Find 1' }));
   await view.findByText('Retry upload');
   expect(restore).toHaveBeenLastCalledWith('preview.actor.pair.event.one.granville.silos');
 });
@@ -593,7 +613,7 @@ it('resumes the exact hunt attestation after losing its reply, without changing 
   });
   visit.mockRejectedValueOnce(new Error('lost'));
   const view = render(chapterScreen('granville'));
-  await view.findByText('1 of 4 marked done');
+  await view.findByText('Granville Island / 1 of 4');
   fireEvent.press(view.getByText('Find 2'));
   await waitFor(() => expect(view.getAllByText('Mark done without photo')[0]).toBeEnabled());
   fireEvent.press(view.getAllByText('Mark done without photo')[0]);
@@ -609,9 +629,8 @@ it('resumes the exact hunt attestation after losing its reply, without changing 
     3
   );
   fireEvent.press(retry);
-  await next.findByText('Marked done');
-  fireEvent.press(next.getByText('Back to finds'));
-  await next.findByText('2 of 4 marked done');
+  expect(next.queryByText('Marked done')).toBeNull();
+  await next.findByText('Granville Island / 2 of 4');
   expect(visit.mock.calls[0]).toEqual(visit.mock.calls[1]);
   expect(memory.size).toBe(0);
 });
@@ -630,7 +649,10 @@ it.each(['head-spa', 'art-gallery', 'robson'] as const)(
       3
     );
     fireEvent.press(action);
-    await view.findByText('Mark chapter complete');
+    if (id === 'head-spa')
+      await waitFor(() => expect(visit).toHaveBeenCalledWith(one, id, { action: 'done' }));
+    else await view.findByText('View message');
+    expect(view.queryByText('Mark chapter complete')).toBeNull();
     expect(visit).toHaveBeenCalledWith(one, id, {
       action: 'answer',
       answer: { question: 'visit', option: id === 'head-spa' ? 'finish' : 'manual' },
@@ -674,8 +696,8 @@ it('opens the time-only finale with no GPS, exposes the letter only after openin
   const view = render(chapterScreen('dinner'));
   const open = await view.findByText('Open my final capsule');
   expect(view.queryByText('Check arrival')).toBeNull();
-  expect(JSON.stringify(view.toJSON())).not.toContain('Fixture letter');
-  expect(JSON.stringify(view.toJSON())).not.toContain(gift.sender);
+  expect(renderedContent(view)).not.toContain('Fixture letter');
+  expect(renderedContent(view)).not.toContain(gift.sender);
   setChapter('dinner', { ...revealed, photos: [], reveal: gift, canDone: true }, 3);
   fireEvent.press(open);
   await view.findByText('Fixture letter');
@@ -704,7 +726,7 @@ it.each([false, true])(
       setChapter('art-gallery', { ...arrived, ...revealed }, 3);
       fireEvent.press(open);
       await view.findByText('From Someone special');
-      if (!reduced) fireEvent.press(await view.findByText('Skip animation'));
+      if (!reduced) fireEvent(view.getByText('From Someone special'), 'touchStart');
       expect(view.queryByText('Skip animation')).toBeNull();
       expect(view.getByText('Play video')).toBeTruthy();
       expect(setting).toHaveBeenCalled();
@@ -758,11 +780,11 @@ it('restores the book after a finale received on refresh, even after manually re
     chapters: { ...stops, dinner: { order: 6, ...revealed } },
     scrapbook: true,
   });
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await view.findByText('The day we made');
   expect(view.getAllByRole('button', { name: /^Revisit / })).toHaveLength(6);
-  expect(view.getByText('1 of 5 main stops complete')).toBeTruthy();
-  expect(view.getByText(/Spa · Bonus/)).toBeTruthy();
+  expect(view.getByText('1 of 5 chapters')).toBeTruthy();
+  expect(view.getByText(/Heaven Head Spa/)).toBeTruthy();
   expect(view.getByRole('button', { name: /White Rock Pier.*Activity skipped/ })).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: /Revisit Granville/ }));
   expect(open).toHaveBeenCalledWith('granville', true);
@@ -785,10 +807,10 @@ it('shows just the saved quiz choices after relaunch and never answers from the 
   read.mockResolvedValue({ ...status(partial), revision: 3, now: '2028-04-20T12:00:00Z' });
   const view = render(chapterScreen('white-rock', true));
   await view.findByText('On our first walk');
-  expect(view.getByText(/Completed · .*2026.*Vancouver/)).toBeTruthy();
+  expect(view.queryByText(/Completed · .*Vancouver/)).toBeNull();
   expect(view.queryByText('Question 2')).toBeNull();
   expect(view.queryByText('First 1')).toBeNull();
-  expect(view.getByText(/Activity skipped/)).toBeTruthy();
+  expect(view.queryByText(/Activity skipped/)).toBeNull();
   expect(visit).not.toHaveBeenCalled();
 });
 
@@ -804,7 +826,7 @@ it.each(['head-spa', 'art-gallery', 'dinner'] as const)(
       bonus: id === 'head-spa',
     });
     const view = render(chapterScreen(id, true));
-    await view.findByText(/You can add a photo later/);
+    await view.findByText('Choose photo');
     expect(view.getByText('A quiet stop')).toBeTruthy();
     expect(view.getByText('Choose photo')).toBeTruthy();
     expect(view.queryByText('Play video')).toBeNull();
@@ -840,9 +862,9 @@ it('shows four saved hunt slots to the organizer without reading drafts or offer
   const view = render(sharedScreen('granville'));
   await view.findByLabelText('Find 1');
   expect(view.getByText('Saved caption')).toBeTruthy();
-  expect(view.getAllByText('No saved photo yet')).toHaveLength(3);
-  expect(view.getAllByText('Skipped')).toHaveLength(3);
-  expect(view.getByText('1 of 4 marked done')).toBeTruthy();
+  expect(view.getAllByText('No photo')).toHaveLength(3);
+  expect(view.queryByText('Skipped')).toBeNull();
+  expect(view.queryAllByRole('button', { name: /Add photo|Edit photo/ })).toHaveLength(0);
   expect(view.queryByText('Edit photo')).toBeNull();
   expect(view.queryByText('Visit chapter')).toBeNull();
   expect(restore).not.toHaveBeenCalled();
@@ -880,8 +902,10 @@ it('rechecks organizer private replay after expiry and clears the shared page on
   expect(mockPlayer.replaceAsync).toHaveBeenLastCalledWith(
     expect.objectContaining({ uri: 'renewed-link', useCaching: false })
   );
+  await act(async () => mockEvents.get('playToEnd')!({}));
+  expect([...memory.keys()].some((k) => k.endsWith('.watched'))).toBe(false);
   read.mockRejectedValueOnce(new api.Denied());
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await view.findByText(/isn’t available/);
   expect(view.queryByText('For tonight')).toBeNull();
   expect(view.queryByText('Saved caption')).toBeNull();
@@ -899,7 +923,7 @@ it('never lets the live organizer start the adventure or open an unplayed gift',
     version: 2,
     chapters: { dinner: { ...unlocked, photos: [], canDone: true } },
   });
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await view.findByText(/hasn’t been opened/);
   expect(view.queryByText('Open my final capsule')).toBeNull();
   expect(view.queryByText('Mark chapter complete')).toBeNull();
@@ -913,11 +937,28 @@ it('requires a new removal review if the server version changes', async () => {
   fireEvent.press(await view.findByText('Edit photo'));
   fireEvent.press(await view.findByText('Remove photo'));
   setChapter('dinner', { ...unlocked, photos: [{ ...picture, version: 1 }] }, 3);
-  fireEvent.press(view.getByText('Refresh'));
+  pull(view);
   await view.findByText(/Cancel and review the latest version/);
   expect(view.getByText('Remove from scrapbook')).toBeDisabled();
   expect(api.editPhoto).not.toHaveBeenCalled();
 });
+it('keeps a retried answer on its own question until Next', async () => {
+  memory.set(
+    'preview.actor.pair.event.one.white-rock.answer',
+    JSON.stringify({ question: 'q2', option: 'a' })
+  );
+  read.mockResolvedValue(status({ ...arrived, responses: { q1: 'a' } }));
+  const view = render(chapterScreen('white-rock'));
+  await view.findByText('Answer pending');
+  read.mockResolvedValue(status({ ...arrived, responses: { q1: 'a', q2: 'a' } }, 3));
+  fireEvent.press(view.getByText('Retry answer'));
+  await view.findByText('2 of 3 answered');
+  expect(view.getByText('Question 2')).toBeTruthy();
+  expect(view.queryByText('Question 1')).toBeNull();
+  fireEvent.press(view.getByText('Next question'));
+  await view.findByText('Question 3');
+});
+
 it('keeps the original conflicting quiz question and both choices together', async () => {
   memory.set(
     'preview.actor.pair.event.one.white-rock.answer',
@@ -946,12 +987,15 @@ it('stops an active reveal immediately when Reduce Motion changes', async () => 
     const open = await view.findByText('Open video');
     setChapter('art-gallery', { ...arrived, ...revealed }, 3);
     fireEvent.press(open);
-    await view.findByText('Skip animation');
+    await waitFor(() => expect(timing).toHaveBeenCalledTimes(1));
+    const offset = timing.mock.calls[0][0] as Animated.Value;
+    const change = jest.spyOn(offset, 'setValue');
     // Jest infers the final AccessibilityInfo overload (announcementFinished).
     const callbacks = listen.mock.calls as unknown as [string, (enabled: boolean) => void][];
     const event = callbacks.find(([name]) => name === 'reduceMotionChanged');
     expect(event).toBeDefined();
     act(() => event![1](true));
+    expect(change).toHaveBeenCalledWith(0);
     expect(view.queryByText('Skip animation')).toBeNull();
     expect(view.getByText('Play video')).toBeTruthy();
     expect(mockPlayer.play).not.toHaveBeenCalled();
@@ -960,4 +1004,84 @@ it('stops an active reveal immediately when Reduce Motion changes', async () => 
     listen.mockRestore();
     timing.mockRestore();
   }
+});
+
+it('pauses on each answer, highlights the correct option, then separates the photo and video step', async () => {
+  const v = render(chapterScreen('white-rock'));
+  await v.findByText('Morning walk');
+  expect(v.queryByText('Refresh')).toBeNull();
+  expect(v.queryByText('Arrived')).toBeNull();
+  const responses: Record<string, string> = {};
+  for (const [i, q] of questions.entries()) {
+    const n = i + 1;
+    const last = n === questions.length;
+    const action = last ? 'Continue' : 'Next question';
+    await waitFor(() => expect(v.getByText('First ' + n)).toBeEnabled());
+    expect(v.getByText(action)).toBeDisabled();
+    responses[q.id] = 'a';
+    setChapter(
+      'white-rock',
+      {
+        ...arrived,
+        questions: questions.map((x) => ({ ...x, correct: 'b', explanation: 'Story ' + x.id })),
+        responses: { ...responses },
+        activity: last ? 'completed' : 'in_progress',
+        ...(last ? { ...unlocked, canDone: true } : {}),
+      },
+      3 + i
+    );
+    fireEvent.press(v.getByText('First ' + n));
+    await v.findByText('Story ' + q.id);
+    expect(v.getByLabelText('Second ' + n + ', Correct answer')).toBeTruthy();
+    expect(v.queryByText('Morning walk')).toBeNull();
+    expect(v.queryByText('Question ' + (n + 1))).toBeNull();
+    expect(v.queryByText('Take photo')).toBeNull();
+    expect(v.queryByText('Open video')).toBeNull();
+    fireEvent.press(v.getByText(action));
+    expect(v.queryByText(q.text)).toBeNull();
+    expect(v.queryByText('Story ' + q.id)).toBeNull();
+  }
+  await v.findByText('Choose photo');
+  expect(v.getByText('Continue without photo')).toBeTruthy();
+  expect(v.getByText('Open video')).toBeTruthy();
+  expect(visit).toHaveBeenCalledTimes(3);
+});
+it('requires an actual player end, retains the early watch across remounts and retries only for that run', async () => {
+  const key = 'preview.actor.pair.event.one.white-rock.watched';
+  setChapter('white-rock', { ...revealed, canDone: false });
+  const v = render(chapterScreen('white-rock'));
+  await v.findByText('Play video');
+  act(() => mockEvents.get('playToEnd')!({}));
+  expect(memory.has(key)).toBe(false);
+  fireEvent.press(v.getByText('Play video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  expect(visit).not.toHaveBeenCalled();
+  act(() => mockEvents.get('playToEnd')!({}));
+  await waitFor(() => expect(memory.get(key)).toBe('clip'));
+  expect(visit).not.toHaveBeenCalled();
+  v.unmount();
+  setChapter('white-rock', { ...arrived, ...revealed, activity: 'completed', canDone: true }, 4);
+  visit.mockRejectedValueOnce(new Error('lost'));
+  const again = render(chapterScreen('white-rock'));
+  await again.findByText(/Couldn’t save chapter progress/);
+  expect(memory.get(key)).toBe('clip');
+  pull(again);
+  await waitFor(() => expect(memory.has(key)).toBe(false));
+  expect(visit.mock.calls).toEqual([
+    [one, 'white-rock', { action: 'done' }],
+    [one, 'white-rock', { action: 'done' }],
+  ]);
+});
+it('a participant can open a saved print directly and leave the collage unchanged', async () => {
+  setChapter('granville', {
+    ...arrived,
+    prompts: huntPrompts,
+    photos: [{ ...picture, slot: 'silos' }],
+  });
+  const v = render(chapterScreen('granville', true));
+  fireEvent.press(await v.findByRole('button', { name: /Edit photo · Find 1/ }));
+  await v.findByDisplayValue('Saved caption');
+  expect(v.queryByText('Marked done')).toBeNull();
+  expect(v.queryByText('Mark done with photo')).toBeNull();
+  expect(visit).not.toHaveBeenCalled();
 });

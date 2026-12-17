@@ -47,7 +47,7 @@ it('keeps all numbered pins and list entries ordered while intentionally selecti
   expect(
     view.getAllByRole('button', { name: /^Visit / }).map((b) => b.props.accessibilityLabel)
   ).toEqual(ids.map((id) => 'Visit ' + titles[id] + ', Arrival pending'));
-  expect(view.getByText(/0 of 5 complete/)).toBeTruthy();
+  expect(view.getByText(/0 of 5 stops/)).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: /Visit Vancouver/ }));
   expect(open).toHaveBeenLastCalledWith('art-gallery');
   expect(isStop('__proto__')).toBe(false);

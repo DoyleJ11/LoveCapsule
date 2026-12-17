@@ -3,7 +3,9 @@ import { encryptedStorage } from '../../../lib/secure-storage';
 const mockFolders = new Set<string>();
 jest.mock('../../../lib/secure-storage', () => ({
   encryptedStorage: {
-    getItem: jest.fn(async (key: string) => (key.endsWith('.edit') ? 'value' : null)),
+    getItem: jest.fn(async (key: string) =>
+      key.endsWith('.edit') || key.endsWith('.watched') ? 'value' : null
+    ),
     removeItem: jest.fn(async () => {}),
   },
 }));
@@ -40,11 +42,12 @@ it('purges just a reset preview, then an unpaired couple and finally the remaini
   await clearAdventureDrafts('a', 'b', 'one');
   expect([...mockFolders]).toEqual(scopes.slice(1));
   expect(encryptedStorage.removeItem).toHaveBeenCalledWith(scopes[0] + '.edit');
+  expect(encryptedStorage.removeItem).toHaveBeenCalledWith(scopes[0] + '.watched');
   expect(() => rememberScope(scopes[0])).toThrow('Closed session');
   await clearAdventureDrafts('a', 'b');
   expect([...mockFolders]).toEqual(scopes.slice(3));
   expect(() => rememberScope(scopes[2])).toThrow('Closed session');
   await clearAdventureDrafts('a');
   expect([...mockFolders]).toEqual(scopes.slice(4));
-  expect(encryptedStorage.removeItem).toHaveBeenCalledTimes(4);
+  expect(encryptedStorage.removeItem).toHaveBeenCalledTimes(8);
 });

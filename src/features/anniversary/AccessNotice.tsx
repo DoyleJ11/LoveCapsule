@@ -10,7 +10,7 @@ export function AccessNotice({
   revoked?: boolean;
 }) {
   return (
-    <Page title="LoveCapsule">
+    <Page title="LoveCapsule" refresh={retry}>
       <View style={styles.middle}>
         <View style={styles.centered}>
           <Glyph name={revoked ? 'lock' : 'refresh'} size={32} />
@@ -22,7 +22,7 @@ export function AccessNotice({
             : 'Please reconnect and try again. You can keep using the rest of LoveCapsule.'}
         </Copy>
         <Button
-          title={revoked ? 'Refresh' : 'Try again'}
+          title="Try again"
           variant={revoked ? 'secondary' : 'primary'}
           icon="refresh"
           onPress={retry}

@@ -2,11 +2,15 @@ import {
   type ComponentProps,
   type PropsWithChildren,
   type ReactNode,
+  createContext,
+  useCallback,
+  useState,
   useContext,
   useRef,
   useEffect,
 } from 'react';
 import {
+  RefreshControl,
   Pressable,
   ScrollView,
   Text,
@@ -70,7 +74,11 @@ export function Copy({
   muted,
   center,
   style,
-}: PropsWithChildren<{ muted?: boolean; center?: boolean; style?: TextStyle }>) {
+}: PropsWithChildren<{
+  muted?: boolean;
+  center?: boolean;
+  style?: TextStyle;
+}>) {
   const c = useColors();
   return (
     <Text
@@ -111,7 +119,11 @@ export function Display({
     <Text
       style={[
         styles.serif,
-        { fontSize: size, lineHeight: Math.ceil(size * 1.22), color: accent ? c.link : c.text },
+        {
+          fontSize: size,
+          lineHeight: Math.ceil(size * 1.22),
+          color: accent ? c.link : c.text,
+        },
         center && styles.center,
       ]}
     >
@@ -148,7 +160,9 @@ export function Status({
       accessible
       style={[
         styles.pill,
-        { backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary },
+        {
+          backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary,
+        },
       ]}
     >
       <Glyph size={14} name={icon} color={color} />
@@ -169,7 +183,9 @@ export function Notice({
       accessibilityLiveRegion="polite"
       style={[
         styles.notice,
-        { backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary },
+        {
+          backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary,
+        },
       ]}
     >
       <Glyph
@@ -195,23 +211,24 @@ export function Button({ quiet, compact, style, ...props }: ButtonProps) {
 export function Choice({
   title,
   selected = false,
+  hint,
   saved,
   onPress,
   disabled,
 }: {
   title: string;
   selected?: boolean;
+  hint?: string;
   saved?: boolean;
   disabled?: boolean;
   onPress?: () => void;
 }) {
   const c = useColors();
-  const active = saved || selected;
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={title}
-      accessibilityState={{ selected: active, disabled }}
+      accessibilityLabel={hint ? title + ', ' + hint : title}
+      accessibilityState={{ selected, disabled }}
       disabled={!onPress || disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -223,7 +240,7 @@ export function Choice({
       ]}
     >
       <Glyph
-        name={active ? 'check-circle' : 'circle-thin'}
+        name={saved ? 'check-circle' : selected ? 'dot-circle-o' : 'circle-thin'}
         size={22}
         color={saved ? c.positive : selected ? c.link : c.textSecondary}
       />
@@ -239,7 +256,9 @@ export function Row({
   good,
   onPress,
   label,
+  minHeight,
 }: {
+  minHeight?: number;
   title: string;
   subtitle?: string;
   icon: Icon;
@@ -256,7 +275,11 @@ export function Row({
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
-        { backgroundColor: art ? 'transparent' : c.surface, opacity: pressed ? 0.68 : 1 },
+        minHeight ? { minHeight } : null,
+        {
+          backgroundColor: art ? 'transparent' : c.surface,
+          opacity: pressed ? 0.68 : 1,
+        },
         art ? styles.printRow : null,
       ]}
     >
@@ -294,6 +317,11 @@ export function Pair({ children }: PropsWithChildren) {
   const stack = useStacked();
   return <View style={stack ? styles.group : styles.pair}>{children}</View>;
 }
+const PageTop = createContext<() => void>(() => {});
+export function usePageTop() {
+  return useContext(PageTop);
+}
+
 type Link = { title: string; icon?: Icon; onPress: () => void };
 export function Page({
   children,
@@ -308,21 +336,37 @@ export function Page({
   title: string;
   left?: Link;
   right?: Link;
-  refresh?: () => void;
+  refresh?: () => void | Promise<void>;
   edge?: boolean;
   resetKey?: string;
   banner?: ReactNode;
 }>) {
   const c = useColors();
   const scroll = useRef<ScrollView>(null);
-  useEffect(() => {
-    scroll.current?.scrollTo?.({ y: 0, animated: false });
-  }, [resetKey]);
+  const toTop = useCallback(() => scroll.current?.scrollTo?.({ y: 0, animated: false }), []);
+  useEffect(toTop, [toTop, resetKey]);
+  const [refreshing, setRefreshing] = useState(false);
+  async function pull() {
+    if (refreshing || !refresh) return;
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
   const top = useContext(SafeAreaInsetsContext)?.top ?? 0;
   const stack = useStacked();
   const link = (item?: Link) => (item ? <Button {...item} quiet compact /> : null);
   const heading = (
-    <Text accessibilityRole="header" style={[styles.navigation, { color: c.text }]}>
+    <Text
+      accessibilityRole="header"
+      accessibilityActions={refresh ? [{ name: 'refresh', label: 'Refresh' }] : undefined}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === 'refresh') void pull();
+      }}
+      style={[styles.navigation, { color: c.text }]}
+    >
       {title}
     </Text>
   );
@@ -336,6 +380,12 @@ export function Page({
       </View>
       {banner}
       <KeyboardAwareScrollView
+        alwaysBounceVertical
+        refreshControl={
+          refresh ? (
+            <RefreshControl refreshing={refreshing} tintColor={c.link} onRefresh={pull} />
+          ) : undefined
+        }
         bottomOffset={108}
         extraKeyboardSpace={108}
         disableScrollOnKeyboardHide
@@ -347,8 +397,7 @@ export function Page({
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"
       >
-        {children}
-        {refresh ? <Button compact quiet icon="refresh" title="Refresh" onPress={refresh} /> : null}
+        <PageTop.Provider value={toTop}>{children}</PageTop.Provider>
       </KeyboardAwareScrollView>
     </View>
   );
@@ -364,7 +413,12 @@ export const styles = {
     paddingBottom: 20,
     gap: 20,
   },
-  header: { minHeight: 50, alignItems: 'center', flexDirection: 'row', paddingHorizontal: 4 },
+  header: {
+    minHeight: 50,
+    alignItems: 'center',
+    flexDirection: 'row',
+    paddingHorizontal: 4,
+  },
   start: { flex: 1, alignItems: 'flex-start' },
   end: { flex: 1, alignItems: 'flex-end' },
   navigation: {
@@ -434,7 +488,13 @@ export const styles = {
     gap: 12,
   },
   printRow: { padding: 0, minHeight: 72 },
-  notice: { padding: 16, borderRadius: 12, alignItems: 'center', flexDirection: 'row', gap: 12 },
+  notice: {
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+  },
   action: { minHeight: 52, paddingHorizontal: 10, borderRadius: 12 },
   compact: { minHeight: 44, paddingHorizontal: 7 },
   quiet: { backgroundColor: 'transparent', borderWidth: 0 },
@@ -450,7 +510,10 @@ export const styles = {
   meter: { flexDirection: 'row', gap: 5 },
   bar: { flex: 1, height: 6, borderRadius: 4 },
   frame: { width: '100%', borderRadius: 16 },
-  story: { gap: 12, flexGrow: 1, justifyContent: 'center' },
+  story: { gap: 12, flexGrow: 1 },
+  bottom: { marginTop: 'auto', gap: 12 },
+  editLink: { alignSelf: 'flex-start', paddingHorizontal: 0 },
+  printPhoto: { borderRadius: 3 },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -458,6 +521,8 @@ export const styles = {
     borderWidth: 1,
     gap: 8,
   },
+  pier: { width: '100%', aspectRatio: 1.44 },
+  pierImage: { width: '100%', height: '100%', borderRadius: 16 },
   photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 16 },
   loading: { justifyContent: 'center' },
   inverse: { color: 'white' },
@@ -468,5 +533,11 @@ export const styles = {
     overflow: 'hidden',
     backgroundColor: '#10101C',
   },
-  input: { padding: 12, borderRadius: 12, borderWidth: 1, fontSize: 16, minHeight: 52 },
+  input: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    fontSize: 16,
+    minHeight: 52,
+  },
 } as const;

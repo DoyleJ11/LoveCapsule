@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 
 import type { AdventureChapter, AdventureVisit, PhotoTarget } from '../../types/adventure';
 import { type Answer, sharedBook, visit } from './api';
@@ -15,6 +15,7 @@ import {
   styles,
   useColors,
   useStacked,
+  usePageTop,
 } from './cards';
 import { restore } from './photo';
 import { PhotoCard, PrivatePhoto, EmptyPhoto } from './PhotoCard';
@@ -22,8 +23,41 @@ import { usePending, type Sync } from './usePending';
 
 type Props = { sync: Sync; chapter: AdventureVisit; book: boolean };
 const layout = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 16 },
-  tile: { width: '48%', gap: 6 },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 16,
+  },
+  tile: { width: '48%' },
+  print: {
+    padding: 9,
+    paddingBottom: 13,
+    borderRadius: 4,
+    gap: 8,
+    shadowColor: '#291c15',
+    shadowOpacity: 0.11,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  category: { minHeight: 38, justifyContent: 'center' },
+  printTitle: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  caption: {
+    fontFamily: 'Georgia',
+    fontStyle: 'italic',
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  choices: {
+    gap: 20,
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingBottom: 36,
+  },
   inset: {
     position: 'absolute',
     right: 10,
@@ -96,13 +130,13 @@ function Attest({
         )}
       </View>
     );
-  if (answered) return <Copy muted>Marked done</Copy>;
+  if (answered) return null;
   return (
     <>
       {draft.error ? <Copy>{draft.error}</Copy> : null}
       <Button
         title={label}
-        variant="primary"
+        variant={hasPhoto || hunt || chapter === 'head-spa' ? 'primary' : 'secondary'}
         disabled={draft.loading || draft.busy}
         onPress={() => draft.submit({ question: hunt ? slot : 'visit', option })}
       />
@@ -134,21 +168,32 @@ function SlotStatus({
     return <Copy muted>Waiting to upload from this phone</Copy>;
   if (chapter.photos?.some((p) => p.slot === slot && p.status === 'pending'))
     return <Copy muted>Upload pending</Copy>;
-  return current ? null : <Copy muted>No saved photo yet</Copy>;
+  return null;
 }
 
 function Hunt({ sync, chapter, book }: Props) {
   const { prompts = [], responses = {} } = chapter;
-  const [selection, select] = useState<{ slot: string; collage: boolean }>();
+  const { height } = useWindowDimensions();
+  const printHeight = height >= 900 ? 122 : 106;
+  const [selection, select] = useState<{
+    slot: string;
+    collage: boolean;
+    answered: boolean;
+  }>();
+  const colors = useColors();
+  const toTop = usePageTop();
   const count = prompts.filter((p) => responses[p.id]).length;
   const shared = sharedBook(sync.run),
     stack = useStacked();
   const collage = book || !chapter.location || count === 4 || chapter.activity === 'skipped';
   function edit(slot?: string) {
-    select(slot ? { slot, collage } : undefined);
+    select(slot ? { slot, collage, answered: !!responses[slot] } : undefined);
+    toTop();
   }
   const item =
-    selection?.collage === collage ? prompts.find((p) => p.id === selection.slot) : undefined;
+    selection?.collage === collage && (selection.answered || !responses[selection.slot])
+      ? prompts.find((p) => p.id === selection.slot)
+      : undefined;
   if (item && !shared) {
     const slot = item.id,
       target = { chapter: 'granville' as const, slot };
@@ -184,91 +229,90 @@ function Hunt({ sync, chapter, book }: Props) {
   }
   return (
     <>
-      <View style={styles.group}>
-        <Label>{count} of 4 marked done</Label>
-        {!collage ? (
-          <>
-            <Heading>The little things</Heading>
-            <Copy muted>Choose any find. There’s nothing to buy.</Copy>
-          </>
-        ) : null}
-      </View>
-      <View style={collage ? layout.grid : styles.middle}>
+      {!collage ? (
+        <View style={styles.group}>
+          <Label>
+            Granville Island / {count} of {prompts.length}
+          </Label>
+          <Heading>The little things</Heading>
+        </View>
+      ) : !book ? (
+        <Heading>Granville Island</Heading>
+      ) : null}
+      <View style={collage ? layout.grid : layout.choices}>
         {prompts.map(({ id, text }, i) => {
           const photo = saved(chapter, id);
           if (!collage)
             return (
               <Row
+                minHeight={height > 730 ? 84 : 68}
                 key={id}
                 title={text}
-                icon={responses[id] ? 'check' : i === 3 ? 'coffee' : 'camera'}
+                icon={responses[id] ? 'check' : i === 3 ? 'coffee' : i === 2 ? 'home' : 'camera'}
                 good={!!responses[id]}
-                subtitle={
-                  responses[id]
-                    ? photo
-                      ? 'Done · Photo saved'
-                      : 'Done · Add photo later'
-                    : photo
-                      ? 'Photo saved · Mark done'
-                      : 'Find a photo'
-                }
+                label={responses[id] ? text + ', found' : text}
+                subtitle={photo && !responses[id] ? 'Photo saved' : undefined}
                 onPress={() => edit(id)}
               />
             );
-          return (
-            <View key={id} style={stack ? layout.full : layout.tile}>
+          const print = (
+            <>
+              <View style={layout.category}>
+                <Copy center style={layout.printTitle}>
+                  {text}
+                </Copy>
+              </View>
               {photo ? (
                 <PrivatePhoto
                   key={photo.id}
                   sync={sync}
                   id={photo.id}
                   label={text}
-                  height={stack ? 190 : 118}
+                  print
+                  height={stack ? 210 : printHeight}
                 />
               ) : (
-                <EmptyPhoto label={shared ? 'No saved photo yet' : 'Add photo'} height={118} />
+                <EmptyPhoto
+                  print
+                  label={shared ? 'No photo' : 'Add photo'}
+                  height={stack ? 210 : printHeight}
+                />
               )}
-              <Copy center style={styles.strong}>
-                {text}
-              </Copy>
               {photo?.caption ? (
-                <Copy muted center>
+                <Copy center style={layout.caption}>
                   {photo.caption}
                 </Copy>
               ) : null}
-              <Copy muted center>
-                {responses[id]
-                  ? 'Marked done'
-                  : chapter.activity === 'skipped'
-                    ? 'Skipped'
-                    : 'Still open'}
-              </Copy>
-              {!shared ? (
-                <>
-                  <SlotStatus scope={sync.scope} chapter={chapter} slot={id} />
-                  <Button
-                    icon={photo ? 'pencil' : 'camera'}
-                    compact
-                    quiet
-                    title={photo ? 'Edit photo' : 'Add or retry photo'}
-                    accessibilityLabel={
-                      (photo ? 'Edit photo' : 'Add or retry photo') + ' · ' + text
-                    }
-                    onPress={() => edit(id)}
-                  />
-                </>
-              ) : null}
+              {!shared ? <SlotStatus scope={sync.scope} chapter={chapter} slot={id} /> : null}
+            </>
+          );
+          const style = [
+            stack ? layout.full : layout.tile,
+            layout.print,
+            { backgroundColor: colors.surface },
+          ];
+          return shared ? (
+            <View key={id} style={style}>
+              {print}
             </View>
+          ) : (
+            <Pressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityLabel={
+                (photo ? 'Edit photo' : 'Add photo') +
+                ' · ' +
+                text +
+                (photo?.caption ? ', ' + photo.caption : '')
+              }
+              style={({ pressed }) => [style, { opacity: pressed ? 0.75 : 1 }]}
+              onPress={() => edit(id)}
+            >
+              {print}
+            </Pressable>
           );
         })}
       </View>
-      {!shared ? (
-        <Copy muted>
-          {collage
-            ? 'Each find keeps its own place, even without a photo.'
-            : 'Mark each find done with or without a photo. You can return to it later.'}
-        </Copy>
-      ) : null}
       {book ? <Note>{chapter.message}</Note> : null}
     </>
   );

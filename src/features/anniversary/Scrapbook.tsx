@@ -44,31 +44,22 @@ export function memoryTime(at: string) {
 export function Letter({ text, compact }: { text: string; compact: boolean }) {
   const manuscript = { fontSize: 18, lineHeight: 29 };
   const c = useColors();
+  const paper = {
+    backgroundColor: c.surface,
+    padding: compact ? 22 : 28,
+    borderRadius: 16,
+    gap: compact ? 18 : 24,
+  };
   const lines = text.split(/\n+/).filter((s) => s.trim());
   return (
-    <View
-      style={
-        compact
-          ? styles.group
-          : [
-              styles.middle,
-              {
-                backgroundColor: c.surface,
-                padding: 28,
-                borderRadius: 16,
-                gap: 24,
-                minHeight: 360,
-              },
-            ]
-      }
-    >
+    <View style={[compact ? styles.story : styles.middle, paper]}>
       {lines.map((line, i) =>
         lines.length > 1 && (i === 0 || (i === lines.length - 1 && line.length < 55)) ? (
           <Display key={i} accent={compact ? i === 0 : i !== 0}>
             {line}
           </Display>
         ) : (
-          <Copy key={i} style={compact ? styles.copy : manuscript}>
+          <Copy key={i} style={compact ? styles.personal : manuscript}>
             {line}
           </Copy>
         )
@@ -88,7 +79,6 @@ export function BookIndex({
   const stops = ordered(chapters);
   const main = stops.filter(({ visit }) => !visit.bonus);
   const completed = main.filter(({ visit }) => visit.completion).length;
-  const bonus = stops.some(({ visit }) => visit.bonus && visit.completion);
 
   const c = useColors();
   return (
@@ -96,9 +86,9 @@ export function BookIndex({
       <View style={styles.group}>
         <Label>December 20, 2026 / Vancouver</Label>
         <Display size={38}>The day we made</Display>
-        <Copy muted>
-          {completed} of {main.length} main stops complete{bonus ? ' · Bonus memory added' : ''}
-        </Copy>
+        <Label>
+          {completed} of {main.length} chapters
+        </Label>
         {shared ? <Notice>Shared memories · View only</Notice> : null}
       </View>
       <View style={styles.group}>
@@ -106,11 +96,7 @@ export function BookIndex({
           <Row
             key={id}
             title={pages[id].label}
-            subtitle={
-              titles[id] +
-              ' · ' +
-              (v.completion ? memoryTime(v.completion.at) : v.bonus ? 'Bonus' : 'Finish later')
-            }
+            subtitle={titles[id]}
             icon={pages[id].icon}
             art={
               <View style={[styles.circle, { backgroundColor: c.surface }]}>
@@ -142,25 +128,15 @@ export function MemoryHeader({
 }) {
   return (
     <View style={styles.group}>
-      <View style={styles.nav}>
-        <Label>
-          {v.bonus ? 'Bonus' : String(v.order).padStart(2, '0')} / {pages[id].label}
-        </Label>
-        {v.completion ? <Copy muted>Completed · {memoryTime(v.completion.at)}</Copy> : null}
-      </View>
+      <Label>{pages[id].label}</Label>
       <Heading>{titles[id]}</Heading>
-      {!v.completion || v.activity === 'skipped' ? <Copy muted>{progress(v)}</Copy> : null}
       {!v.message && !v.video ? (
         <View style={styles.middle}>
           <Heading small center>
             Room for one more
           </Heading>
           <Copy center>
-            {shared
-              ? 'No memory saved here yet.'
-              : v.bonus
-                ? 'An optional stop. Come back anytime.'
-                : 'Visit this stop to start a memory.'}
+            {shared ? 'No memory saved here yet.' : 'Visit this stop to start a memory.'}
           </Copy>
         </View>
       ) : null}

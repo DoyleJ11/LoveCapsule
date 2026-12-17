@@ -35,7 +35,7 @@ export async function clearAdventureDrafts(user: string, pair?: string, preview?
       (preview && (mode !== 'preview' || run !== preview))
     )
       continue;
-    for (const kind of ['edit', 'answer', 'recovery']) {
+    for (const kind of ['edit', 'answer', 'recovery', 'watched']) {
       const key = dir.name + '.' + kind;
       if ((await encryptedStorage.getItem(key)) !== null) await encryptedStorage.removeItem(key);
     }

@@ -1,46 +1,74 @@
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import type { AdventureVisit } from '../../types/adventure';
 import { type Answer, visit } from './api';
-import { Button, Choice, Label, Meter, Note, Notice, Copy, Heading, styles } from './cards';
+import {
+  Button,
+  Choice,
+  Label,
+  Meter,
+  Note,
+  Notice,
+  Copy,
+  Heading,
+  styles,
+  usePageTop,
+} from './cards';
 import { type Sync, usePending } from './usePending';
 
-export function Quiz({ sync, chapter }: { sync: Sync; chapter: AdventureVisit }) {
+export function Quiz({
+  sync,
+  chapter,
+  onContinue,
+}: {
+  sync: Sync;
+  chapter: AdventureVisit;
+  onContinue: () => void;
+}) {
   const draft = usePending<Answer>(sync, 'answer', (answer) =>
     visit(sync.run, 'white-rock', { action: 'answer', answer })
   );
   const { questions = [], responses = {} } = chapter;
   const saved = questions.filter((q) => Object.prototype.hasOwnProperty.call(responses, q.id));
-  const current = questions.find((q) => !Object.prototype.hasOwnProperty.call(responses, q.id));
+  const toTop = usePageTop();
+  // Keep feedback on this question even when a new server snapshot arrives.
+  const [id, select] = useState(() => saved.at(-1)?.id ?? questions[0]?.id);
+  const current = questions.find((q) => q.id === id) ?? questions[0];
+  const next = questions.find((q) => !Object.prototype.hasOwnProperty.call(responses, q.id));
+  const answered = current && Object.prototype.hasOwnProperty.call(responses, current.id);
   const pending = draft.pending;
   const waiting = pending && questions.find((q) => q.id === pending.question);
   const choice = waiting?.options.find((o) => o.id === pending?.option);
   const resolved = pending && Object.prototype.hasOwnProperty.call(responses, pending.question);
   const conflict = !!pending && resolved && responses[pending.question] !== pending.option;
+  if (!current) return null;
+  const answer = responses[current.id];
+  const number = questions.indexOf(current) + 1;
+  const final = answered ? !next : number === questions.length;
+  function advance() {
+    if (!answered || draft.pending || draft.busy) return;
+    toTop();
+    if (next) select(next.id);
+    else onContinue();
+  }
   return (
-    <View style={styles.middle}>
-      {pending ? <Heading>{conflict ? 'Two different answers' : 'Answer pending'}</Heading> : null}
-      <Label>
-        {current
-          ? 'Question ' + (saved.length + 1) + ' of ' + questions.length
-          : saved.length + ' of ' + questions.length + ' answered'}
-      </Label>
-      <Meter total={questions.length} value={saved.length} />
-      {!pending &&
-        saved.slice(-1).map((q) => (
-          <View key={q.id} style={styles.group}>
-            <Heading small>{q.text}</Heading>
-            <Choice
-              saved
-              title={q.options.find((o) => o.id === responses[q.id])?.text ?? 'Saved'}
-            />
-            <Note label="What I remember">{q.explanation}</Note>
-          </View>
-        ))}
+    <>
+      <View style={styles.group}>
+        <Label>
+          {answered
+            ? saved.length + ' of ' + questions.length + ' answered'
+            : 'Question ' + number + ' of ' + questions.length}
+        </Label>
+        <Meter total={questions.length} value={saved.length} />
+      </View>
+      {pending && !draft.busy ? (
+        <Heading>{conflict ? 'Two different answers' : 'Answer pending'}</Heading>
+      ) : null}
       {draft.error ? <Notice warning>{draft.error}</Notice> : null}
       {draft.loading && draft.error ? <Button title="Retry draft" onPress={draft.retry} /> : null}
-      {pending ? (
-        <View style={styles.group}>
+      {pending && !draft.busy ? (
+        <View style={styles.middle}>
           <Copy>{waiting?.text}</Copy>
           {conflict ? (
             <>
@@ -63,7 +91,10 @@ export function Quiz({ sync, chapter }: { sync: Sync; chapter: AdventureVisit })
             <Button
               title="Keep server answer and discard draft"
               disabled={draft.busy}
-              onPress={draft.discard}
+              onPress={() => {
+                select(pending.question);
+                return draft.discard();
+              }}
             />
           ) : (
             <Button
@@ -71,26 +102,55 @@ export function Quiz({ sync, chapter }: { sync: Sync; chapter: AdventureVisit })
               icon="refresh"
               title="Retry answer"
               loading={draft.busy}
-              onPress={() => draft.submit(pending)}
+              onPress={() => {
+                select(pending.question);
+                return draft.submit(pending);
+              }}
             />
           )}
         </View>
-      ) : current && chapter.activity !== 'skipped' && chapter.activity !== 'completed' ? (
-        <View style={styles.question}>
-          <Heading small>{current.text}</Heading>
-          {current.options.map((o) => (
-            <Choice
-              key={o.id}
-              title={o.text}
-              disabled={draft.loading || draft.busy}
-              onPress={() => draft.submit({ question: current.id, option: o.id })}
-            />
-          ))}
-        </View>
-      ) : null}
-      {current && !pending ? (
-        <Copy muted>Your choice saves automatically. There’s no score.</Copy>
-      ) : null}
-    </View>
+      ) : (
+        <>
+          {!saved.length && number === 1 ? <Note>{chapter.message}</Note> : null}
+          <View style={styles.middle}>
+            <Heading>{current.text}</Heading>
+            {current.options.map((o) => {
+              const chosen = answered && o.id === answer;
+              const correct = answered && o.id === current.correct;
+              return (
+                <Choice
+                  key={o.id}
+                  title={o.text}
+                  saved={correct}
+                  selected={chosen}
+                  hint={
+                    correct && current.correct
+                      ? 'Correct answer'
+                      : chosen
+                        ? 'Your answer'
+                        : undefined
+                  }
+                  disabled={draft.loading || draft.busy}
+                  onPress={
+                    answered
+                      ? undefined
+                      : () => draft.submit({ question: current.id, option: o.id })
+                  }
+                />
+              );
+            })}
+          </View>
+          {answered ? <Note label="What I remember">{current.explanation}</Note> : null}
+          <Button
+            title={final ? 'Continue' : 'Next question'}
+            icon="arrow-right"
+            variant="primary"
+            disabled={!answered || draft.busy || draft.loading}
+            loading={draft.busy}
+            onPress={advance}
+          />
+        </>
+      )}
+    </>
   );
 }

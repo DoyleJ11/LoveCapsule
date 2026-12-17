@@ -1,5 +1,5 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AppState } from 'react-native';
+import { AppState, RefreshControl } from 'react-native';
 import { Organizer } from '../Organizer';
 import { dashboard, Denied, recover } from '../api';
 import { encryptedStorage } from '../../../lib/secure-storage';
@@ -68,7 +68,7 @@ beforeEach(() => {
 it('shows only explicit date recovery while locked and clears all controls after revocation', async () => {
   read.mockResolvedValue({ ...base, available: false });
   const view = viewFor();
-  await view.findByText('Enable anniversary now');
+  await view.findByRole('button', { name: 'Enable anniversary now', disabled: false });
   expect(view.queryByText('Unlock finale')).toBeNull();
   expect(view.queryByText('Reset preview')).toBeNull();
   fireEvent.press(view.getByText('Enable anniversary now'));
@@ -86,7 +86,9 @@ it('shows only explicit date recovery while locked and clears all controls after
 
 it('confirms dinner arrival explicitly even for a multi-axis repair', async () => {
   const view = viewFor();
-  fireEvent.press(await view.findByRole('button', { name: 'Manage The Mackenzie Room' }));
+  fireEvent.press(
+    await view.findByRole('button', { name: 'Manage The Mackenzie Room', disabled: false })
+  );
   fireEvent.press(view.getByText('Repair progress'));
   fireEvent.press(view.getAllByText('Unlock location').at(-1)!);
   fireEvent.press(view.getAllByText('Complete activity without photo').at(-1)!);
@@ -107,7 +109,9 @@ it('confirms dinner arrival explicitly even for a multi-axis repair', async () =
 
 it('shows emergency scope, cancellation and no live reset or spa reveal', async () => {
   const view = viewFor();
-  fireEvent.press(await view.findByRole('button', { name: 'Manage Heaven Head Spa' }));
+  fireEvent.press(
+    await view.findByRole('button', { name: 'Manage Heaven Head Spa', disabled: false })
+  );
   expect(view.queryByText('Reveal video')).toBeNull();
   expect(view.queryByText('Reset preview')).toBeNull();
   fireEvent.press(view.getByText('Back'));
@@ -122,7 +126,9 @@ it('shows emergency scope, cancellation and no live reset or spa reveal', async 
 it('restores the exact unconfirmed request after relaunch, reports a receipt only after success', async () => {
   send.mockRejectedValueOnce(new Error('lost'));
   const view = viewFor();
-  fireEvent.press(await view.findByRole('button', { name: 'Manage White Rock Pier' }));
+  fireEvent.press(
+    await view.findByRole('button', { name: 'Manage White Rock Pier', disabled: false })
+  );
   fireEvent.press(view.getByText('Skip activity'));
   fireEvent.press(view.getByText('Confirm · Skip activity'));
   await view.findByText(/confirmation is still pending/);
@@ -141,7 +147,7 @@ it('resets only the selected rehearsal and requires a new server-issued run', as
   read.mockResolvedValue({ ...base, ...preview });
   send.mockResolvedValue({ version: 5, changes: { newPreview: 'new' } });
   const view = viewFor(preview);
-  fireEvent.press(await view.findByText('Reset preview'));
+  fireEvent.press(await view.findByRole('button', { name: 'Reset preview', disabled: false }));
   expect(view.getByText(/Live progress is unchanged/)).toBeTruthy();
   expect(send).not.toHaveBeenCalled();
   fireEvent.press(view.getByText('Confirm · Reset preview'));
@@ -155,10 +161,12 @@ it('resets only the selected rehearsal and requires a new server-issued run', as
 
 it('invalidates review on a new dashboard version and does not send stale recovery', async () => {
   const view = viewFor();
-  fireEvent.press(await view.findByRole('button', { name: 'Manage White Rock Pier' }));
+  fireEvent.press(
+    await view.findByRole('button', { name: 'Manage White Rock Pier', disabled: false })
+  );
   fireEvent.press(view.getByText('Skip activity'));
   read.mockResolvedValue({ ...base, version: base.version + 1 });
-  fireEvent.press(view.getByText('Refresh'));
+  fireEvent(view.UNSAFE_getByType(RefreshControl), 'refresh');
   await view.findByText('Progress changed');
   expect(view.queryByText('Confirm · Skip activity')).toBeNull();
   expect(send).not.toHaveBeenCalled();

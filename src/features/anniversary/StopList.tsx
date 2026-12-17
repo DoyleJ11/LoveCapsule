@@ -10,7 +10,6 @@ import {
   Meter,
   Notice,
   Row,
-  Status,
   styles,
   useColors,
   useStacked,
@@ -19,7 +18,12 @@ import { ordered, progress, titles } from './stops';
 const sheet = StyleSheet.create({
   map: { flex: 1, minHeight: 245 },
   toolbar: { paddingHorizontal: 12, paddingVertical: 8 },
-  pin: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  pin: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   dot: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -80,7 +84,6 @@ type Props = {
   showList?: () => void;
   selected?: AdventureChapter;
   select?: (id: AdventureChapter) => void;
-  refresh?: () => void;
 };
 class MapFallback extends Component<
   { children: ReactNode; fallback: ReactNode },
@@ -98,13 +101,13 @@ const ink = '#3D405B';
 const white = 'white';
 const hints: Record<AdventureChapter, string> = {
   'white-rock': 'A walk down the pier and a little quiz about us.',
-  'head-spa': 'An optional pause, just for us.',
+  'head-spa': 'A quiet pause, just for us.',
   granville: 'Four little things to find together. Nothing to buy.',
   'art-gallery': 'Let’s find a favorite painting and take a photo together.',
   robson: 'Let’s recreate our photo on the ice. Check in when you get to the rink.',
   dinner: 'Check in at dinner or come back at 8:15 PM Vancouver time.',
 };
-export function Stops({ chapters, open, list, showList, selected, select, refresh }: Props) {
+export function Stops({ chapters, open, list, showList, selected, select }: Props) {
   const c = useColors(),
     stack = useStacked(),
     { height } = useWindowDimensions();
@@ -130,17 +133,15 @@ export function Stops({ chapters, open, list, showList, selected, select, refres
       ) : (
         <View style={styles.group}>
           <Label>
-            {done} of {main.length} complete / {stops.length - main.length} optional
+            {done} of {main.length} stops
           </Label>
           <Heading>Choose a stop</Heading>
-          <Copy muted>Follow the numbers or make your own route.</Copy>
         </View>
       )}
       {stops.map(({ id, visit: v }) => (
         <Row
           key={id}
           title={v.order + ' · ' + titles[id]}
-          subtitle={v.bonus && !v.completion ? 'Optional · ' + progress(v) : progress(v)}
           good={!!v.completion}
           icon={
             v.completion
@@ -155,7 +156,6 @@ export function Stops({ chapters, open, list, showList, selected, select, refres
           onPress={() => open(id)}
         />
       ))}
-      {refresh ? <Button quiet icon="refresh" title="Refresh progress" onPress={refresh} /> : null}
       {broken || expanded ? (
         <Button
           icon="refresh"
@@ -169,7 +169,7 @@ export function Stops({ chapters, open, list, showList, selected, select, refres
     </View>
   );
   if (!pins.length || list || expanded) return show(!pins.length);
-  const { id, visit: v } =
+  const { id } =
     pins.find((p) => p.id === (selected ?? local)) ??
     pins.find((p) => !p.visit.completion && !p.visit.bonus) ??
     pins[0];
@@ -183,7 +183,7 @@ export function Stops({ chapters, open, list, showList, selected, select, refres
         <View pointerEvents="box-none" style={overlay ? sheet.float : [styles.nav, sheet.toolbar]}>
           <View style={[sheet.counter, sheet.shadow, { backgroundColor: c.surface }]}>
             <Copy style={styles.strong}>
-              {done} of {main.length} done · {stops.length - main.length} optional
+              {done} of {main.length} stops
             </Copy>
             <Meter total={main.length} value={done} />
           </View>
@@ -262,12 +262,6 @@ export function Stops({ chapters, open, list, showList, selected, select, refres
         </MapView>
       </View>
       <View style={[sheet.panel, { backgroundColor: c.surface }]}>
-        <View style={styles.nav}>
-          <Label>Stop {String(v.order).padStart(2, '0')}</Label>
-          <Status good={!!v.completion} icon={v.completion ? 'check' : 'map-marker'}>
-            {progress(v).split(' · ')[0]}
-          </Status>
-        </View>
         <Heading>{titles[id]}</Heading>
         <Copy>{hints[id]}</Copy>
         <Button title="View chapter" variant="primary" onPress={() => open(id)} />
