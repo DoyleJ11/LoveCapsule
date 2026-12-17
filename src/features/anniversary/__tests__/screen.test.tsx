@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo, Alert, Animated, AppState, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, View } from 'react-native';
+import { Button } from '../cards';
 import { Journey } from '../Journey';
 import { useState } from 'react';
 import type { AdventureChapter } from '../../../types/adventure';
@@ -105,7 +106,7 @@ const screen = (id = 'one') => (
 );
 async function openPier(view: ReturnType<typeof render>) {
   fireEvent.press(await view.findByRole('button', { name: /^(Visit|Revisit) White Rock Pier/ }));
-  await view.findByText('All stops');
+  await view.findByText(/^(Stops|All pages)$/);
 }
 const local = { request: 'op', file: { uri: 'file:///draft.jpg', delete: jest.fn() } };
 beforeEach(() => {
@@ -135,7 +136,7 @@ it('keeps a locked release neutral and requests a fix only after choosing the st
   await view.findByText(/isn’t available/);
   expect(view.queryByText(/Pier/)).toBeNull();
   fireEvent.press(view.getByText('Refresh'));
-  fireEvent.press(await view.findByText('Begin'));
+  fireEvent.press(await view.findByText('Begin our adventure'));
   await openPier(view);
   expect(visit).toHaveBeenCalledTimes(1);
   expect(view.queryByText('Question 1')).toBeNull();
@@ -180,7 +181,7 @@ it('keeps remote reveal separate from arrival, opening, playback and Done. Retry
   await openPier(view);
   expect(view.getByText('Check arrival')).toBeTruthy();
   expect(JSON.stringify(view.toJSON())).not.toContain('Someone special');
-  expect(view.queryByText('Done')).toBeNull();
+  expect(view.queryByText('Mark chapter complete')).toBeNull();
   read.mockResolvedValue(status({ ...revealed, pin: { radiusM: 50 } }, 3));
   fireEvent.press(view.getByText('Open video'));
   await view.findByText('From Someone special');
@@ -214,8 +215,8 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   fireEvent.press(view.getByText('Open video'));
   await view.findByText('Play video');
   read.mockResolvedValue(status({ ...done, ...revealed, completion: stamp, canDone: false }, 4));
-  fireEvent.press(view.getByText('Done'));
-  await view.findByText('Our scrapbook');
+  fireEvent.press(view.getByText('Mark chapter complete'));
+  await view.findByText('All pages');
   expect(view.getByText(/Completed · .*Vancouver/)).toBeTruthy();
   expect(view.getByText('Retry upload')).toBeTruthy();
   expect(local.file.delete).not.toHaveBeenCalled();
@@ -243,7 +244,7 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   sign.mockResolvedValue('fixture');
   fireEvent.press(view.getByText('Refresh'));
   await waitFor(() => expect(local.file.delete).toHaveBeenCalledTimes(1));
-  expect(view.getByDisplayValue('Pier')).toBeTruthy();
+  expect(view.getByText('Pier')).toBeTruthy();
   expect(view.queryByText('Retry upload')).toBeNull();
 });
 it('rejects older snapshots, removes content on denial and ignores late results across runs', async () => {
@@ -302,12 +303,12 @@ it('keeps dinner GPS distinct from the bypass and restores the scrapbook default
     chapters: { dinner: { order: 6, ...revealed } },
   });
   const next = render(<Journey run={player} owner="user.pair" open={enter} back={jest.fn()} />);
-  await next.findByText('Our scrapbook');
+  await next.findByText('The day we made');
   fireEvent.press(next.getByRole('button', { name: /Revisit The Mackenzie/ }));
   expect(enter).toHaveBeenCalledWith('dinner', true);
   expect(next.queryByText(/Someone special/)).toBeNull();
-  fireEvent.press(next.getByText('Adventure'));
-  expect(next.getByText('Our adventure')).toBeTruthy();
+  fireEvent.press(next.getByText('Map'));
+  expect(next.getByText(/Map unavailable/)).toBeTruthy();
 });
 
 it('checks the server at dinner even if the device calendar is wrong', async () => {
@@ -318,7 +319,7 @@ it('checks the server at dinner even if the device calendar is wrong', async () 
       ...base,
       now: '2026-12-21T03:14:59Z',
       nextBoundary: '2026-12-21T03:15:00Z',
-      chapters: { dinner: { order: 6 } },
+      chapters: { dinner: { order: 6, pin: { radiusM: 150 } } },
     };
     read.mockResolvedValueOnce(before).mockResolvedValue({
       ...before,
@@ -335,7 +336,7 @@ it('checks the server at dinner even if the device calendar is wrong', async () 
     expect(read).toHaveBeenCalledTimes(1);
     await act(async () => jest.advanceTimersByTime(1));
     expect(view.getByText('Open my final capsule')).toBeTruthy();
-    expect(view.getByText('Unlocked by time · Video ready')).toBeTruthy();
+    expect(view.getByText('Ready at 8:15 PM')).toBeTruthy();
     expect(visit).not.toHaveBeenCalled();
     view.unmount();
   } finally {
@@ -374,12 +375,13 @@ it('blocks a stale caption, shows the newer value and retries the exact submitte
   const edit = api.editPhoto as jest.Mock;
   edit.mockRejectedValueOnce(new Error('offline'));
   setChapter('dinner', { ...unlocked, photos: [picture] });
-  const view = render(chapterScreen('dinner'));
+  const view = render(chapterScreen('dinner', true));
+  fireEvent.press(await view.findByText('Edit photo'));
   fireEvent.changeText(await view.findByDisplayValue('Saved caption'), 'Our caption');
   fireEvent.press(await view.findByText('Save caption'));
   await view.findByText('Retry photo change');
   view.unmount();
-  const again = render(chapterScreen('dinner'));
+  const again = render(chapterScreen('dinner', true));
   edit.mockRejectedValueOnce(new api.Conflict());
   const retry = await again.findByText('Retry photo change');
   setChapter(
@@ -388,11 +390,12 @@ it('blocks a stale caption, shows the newer value and retries the exact submitte
     3
   );
   fireEvent.press(retry);
-  await again.findByDisplayValue('Changed elsewhere');
+  await again.findByText(/Latest caption: Changed elsewhere/);
   expect(edit.mock.calls[0]).toEqual(edit.mock.calls[1]);
   expect(again.getByText(/Our caption/)).toBeTruthy();
   expect(again.queryByText('Retry photo change')).toBeNull();
   fireEvent.press(again.getByText('Keep latest photo'));
+  fireEvent.press(await again.findByText('Edit photo'));
   await waitFor(() => expect(again.getByText('Choose replacement')).toBeEnabled());
   expect(memory.size).toBe(0);
 });
@@ -401,13 +404,13 @@ it('recovers a received removal without deleting a newer photo or retrying the c
   const key = 'preview.actor.pair.event.one.dinner.edit';
   memory.set(key, JSON.stringify({ id: picture.id, version: 0, caption: null }));
   setChapter('dinner', { ...unlocked, photos: [] });
-  const view = render(chapterScreen('dinner'));
+  const view = render(chapterScreen('dinner', true));
   await waitFor(() => expect(view.getByText('Choose photo')).toBeEnabled());
   expect(memory.has(key)).toBe(false);
   view.unmount();
   memory.set(key, JSON.stringify({ id: picture.id, version: 0, caption: null }));
   setChapter('dinner', { ...unlocked, photos: [{ ...picture, id: 'replacement' }] });
-  const next = render(chapterScreen('dinner'));
+  const next = render(chapterScreen('dinner', true));
   await next.findByText('Keep latest photo');
   expect(next.queryByText('Retry photo change')).toBeNull();
   expect(api.editPhoto).not.toHaveBeenCalled();
@@ -415,7 +418,8 @@ it('recovers a received removal without deleting a newer photo or retrying the c
 
 it('keeps a typed caption when local storage is full or a newer edit arrives', async () => {
   setChapter('dinner', { ...unlocked, photos: [picture] });
-  const view = render(chapterScreen('dinner'));
+  const view = render(chapterScreen('dinner', true));
+  fireEvent.press(await view.findByText('Edit photo'));
   fireEvent.changeText(await view.findByDisplayValue('Saved caption'), 'In progress');
   (encryptedStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('full'));
   fireEvent.press(view.getByText('Save caption'));
@@ -431,6 +435,7 @@ it('keeps a typed caption when local storage is full or a newer edit arrives', a
   expect(view.queryByText('Save caption')).toBeNull();
   expect(api.editPhoto).not.toHaveBeenCalled();
   fireEvent.press(view.getByText('Use latest caption'));
+  await view.findByLabelText('Dinner together');
   expect(view.getByDisplayValue('Other session')).toBeTruthy();
 });
 
@@ -441,12 +446,17 @@ it('never sends a late capture or a destructive confirmation to a different run'
       resolve = r;
     })
   );
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  try {
+  {
     setChapter('dinner', { ...unlocked, photos: [picture] });
-    const view = render(chapterScreen('dinner'));
+    const view = render(chapterScreen('dinner', true));
+    fireEvent.press(await view.findByText('Edit photo'));
     fireEvent.press(await view.findByText('Remove photo'));
-    const remove = alert.mock.calls[0][2]![1].onPress!;
+    const remove = view
+      .UNSAFE_getAllByType(Button)
+      .find((b) => b.props.title === 'Remove from scrapbook')!.props.onPress;
+    expect(api.editPhoto).not.toHaveBeenCalled();
+    fireEvent.press(view.getByText('Cancel'));
+    await view.findByLabelText('Dinner together');
     fireEvent.press(view.getByText('Retake photo'));
     view.unmount();
     await act(async () => {
@@ -456,8 +466,6 @@ it('never sends a late capture or a destructive confirmation to a different run'
     expect(sendPhoto).not.toHaveBeenCalled();
     expect(api.editPhoto).not.toHaveBeenCalled();
     expect(local.file.delete).not.toHaveBeenCalled();
-  } finally {
-    alert.mockRestore();
   }
 });
 
@@ -469,11 +477,11 @@ it('aborts a stale media read and scrubs the chapter immediately on a rejected r
     })
   );
   setChapter('dinner', { ...revealed, photos: [picture] });
-  const view = render(chapterScreen('dinner'));
-  await view.findByText('Play video');
+  const view = render(chapterScreen('dinner', true));
+  await view.findByText('Replay video');
   const signal = sign.mock.calls[0][2];
   sign.mockRejectedValueOnce(new api.Denied());
-  fireEvent.press(view.getByText('Play video'));
+  fireEvent.press(view.getByText('Replay video'));
   await view.findByText(/isn’t available/);
   expect(signal.aborted).toBe(true);
   await act(async () => resolve('expired'));
@@ -482,9 +490,9 @@ it('aborts a stale media read and scrubs the chapter immediately on a rejected r
 });
 it('renews after a player error at the last position, pauses on exit and ignores late playback', async () => {
   setChapter('dinner', { ...revealed, photos: [] });
-  const view = render(chapterScreen('dinner'));
-  fireEvent.press(await view.findByText('Play video'));
-  await view.findByText('Replay video');
+  const view = render(chapterScreen('dinner', true));
+  fireEvent.press(await view.findByText('Replay video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
   act(() => {
     mockEvents.get('timeUpdate')!({ currentTime: 19 });
     mockEvents.get('statusChange')!({ status: 'error' });
@@ -516,7 +524,9 @@ it('attests all four finds independently, including an upload failure, and prese
   const view = render(chapterScreen('granville'));
   await view.findByText('0 of 4 marked done');
   expect(view.queryByText('Open video')).toBeNull();
-  fireEvent.press((await view.findAllByText('Take photo'))[0]);
+  fireEvent.press(view.getByText('Find 1'));
+  await waitFor(() => expect(view.getByText('Take photo')).toBeEnabled());
+  fireEvent.press(view.getByText('Take photo'));
   await view.findByText(/Couldn’t confirm this upload/);
   expect(capture).toHaveBeenCalledWith(
     'preview.actor.pair.event.one.granville.silos',
@@ -535,6 +545,10 @@ it('attests all four finds independently, including an upload failure, and prese
   );
   const responses: Record<string, string> = {};
   for (const [i, p] of huntPrompts.entries()) {
+    if (i) {
+      fireEvent.press(view.getByText('Back to finds'));
+      fireEvent.press(view.getByText('Find ' + (i + 1)));
+    }
     const label = i ? 'Mark done without photo' : 'Mark done with photo';
     const button = view.getAllByText(label)[0];
     await waitFor(() => expect(button).toBeEnabled());
@@ -553,14 +567,15 @@ it('attests all four finds independently, including an upload failure, and prese
       3 + i
     );
     fireEvent.press(button);
-    await view.findByText(i + 1 + ' of 4 marked done');
+    if (i === 3) await view.findByText('4 of 4 marked done');
+    else await view.findByText('Marked done');
     expect(visit).toHaveBeenLastCalledWith(one, 'granville', {
       action: 'answer',
       answer: { question: p.id, option: responses[p.id] },
     });
   }
-  expect(view.getByText('Open video')).toBeTruthy();
-  expect(view.getByText('Done')).toBeTruthy();
+  expect(view.getByText('View message')).toBeTruthy();
+  expect(view.getByText('Mark chapter complete')).toBeTruthy();
   expect(view.getByText('Saved caption')).toBeTruthy();
   expect(view.getAllByText('No saved photo yet')).toHaveLength(2);
   expect(view.getByText('Waiting to upload from this phone')).toBeTruthy();
@@ -579,12 +594,14 @@ it('resumes the exact hunt attestation after losing its reply, without changing 
   visit.mockRejectedValueOnce(new Error('lost'));
   const view = render(chapterScreen('granville'));
   await view.findByText('1 of 4 marked done');
+  fireEvent.press(view.getByText('Find 2'));
   await waitFor(() => expect(view.getAllByText('Mark done without photo')[0]).toBeEnabled());
   fireEvent.press(view.getAllByText('Mark done without photo')[0]);
   await view.findByText(/confirmation is still pending/);
   expect(memory.has('preview.actor.pair.event.one.granville.reminder.answer')).toBe(true);
   view.unmount();
   const next = render(chapterScreen('granville'));
+  fireEvent.press(await next.findByText('Find 2'));
   const retry = await next.findByText('Retry activity');
   setChapter(
     'granville',
@@ -592,6 +609,8 @@ it('resumes the exact hunt attestation after losing its reply, without changing 
     3
   );
   fireEvent.press(retry);
+  await next.findByText('Marked done');
+  fireEvent.press(next.getByText('Back to finds'));
   await next.findByText('2 of 4 marked done');
   expect(visit.mock.calls[0]).toEqual(visit.mock.calls[1]);
   expect(memory.size).toBe(0);
@@ -611,12 +630,16 @@ it.each(['head-spa', 'art-gallery', 'robson'] as const)(
       3
     );
     fireEvent.press(action);
-    await view.findByText('Done');
+    await view.findByText('Mark chapter complete');
     expect(visit).toHaveBeenCalledWith(one, id, {
       action: 'answer',
       answer: { question: 'visit', option: id === 'head-spa' ? 'finish' : 'manual' },
     });
-    expect(!!view.queryByText('Open video')).toBe(id !== 'head-spa');
+    expect(!!view.queryByText('View message')).toBe(id !== 'head-spa');
+    if (id !== 'head-spa') {
+      fireEvent.press(view.getByText('View message'));
+      expect(view.getByText('Open video')).toBeTruthy();
+    }
     expect(sendPhoto).not.toHaveBeenCalled();
   }
 );
@@ -635,10 +658,13 @@ it('shows the private original and recreation together, preserving the previous 
   await view.findByLabelText('Our new rink photo');
   expect(sign).toHaveBeenCalledWith(one, 'old', expect.any(AbortSignal));
   expect(sign).toHaveBeenCalledWith(one, 'new', expect.any(AbortSignal));
+  fireEvent.press(view.getByText('Edit photo'));
   fireEvent.press(view.getByText('Retake photo'));
   await view.findByText('Retry upload');
-  expect(view.getByLabelText('Our new rink photo')).toBeTruthy();
-  expect(view.getByDisplayValue('Saved caption')).toBeTruthy();
+  await view.findByLabelText('Our new rink photo');
+  expect(view.getByLabelText('Local photo draft')).toBeTruthy();
+  expect(view.queryByLabelText('The original fixture')).toBeNull();
+  expect(view.getByText('Saved caption')).toBeTruthy();
   expect(capture).toHaveBeenCalledWith('preview.actor.pair.event.one.robson', true, picture);
   expect(visit).not.toHaveBeenCalled();
 });
@@ -653,7 +679,7 @@ it('opens the time-only finale with no GPS, exposes the letter only after openin
   setChapter('dinner', { ...revealed, photos: [], reveal: gift, canDone: true }, 3);
   fireEvent.press(open);
   await view.findByText('Fixture letter');
-  expect(view.getByText('Dinner together')).toBeTruthy();
+  expect(view.getByText('Add a dinner photo')).toBeTruthy();
   expect(view.getByText('Play video')).toBeTruthy();
   expect(visit).toHaveBeenCalledTimes(1);
   expect(mockPlayer.play).not.toHaveBeenCalled();
@@ -684,6 +710,13 @@ it.each([false, true])(
       expect(setting).toHaveBeenCalled();
       expect(timing).toHaveBeenCalledTimes(reduced ? 0 : 1);
       expect(mockPlayer.play).not.toHaveBeenCalled();
+      fireEvent.press(view.getByText('Play video'));
+      await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+      fireEvent.press(view.getByText('Return to chapter'));
+      await view.findByText('Play video');
+      expect(view.queryByText('Skip animation')).toBeNull();
+      expect(timing).toHaveBeenCalledTimes(reduced ? 0 : 1);
+      expect(visit).toHaveBeenCalledTimes(1);
     } finally {
       timing.mockRestore();
       setting.mockRestore();
@@ -717,8 +750,8 @@ it('restores the book after a finale received on refresh, even after manually re
   const open = jest.fn();
   const view = render(<Journey run={one} owner="user.pair" open={open} back={jest.fn()} />);
   fireEvent.press(await view.findByText('Scrapbook'));
-  fireEvent.press(view.getByText('Adventure'));
-  expect(view.getByText('Our adventure')).toBeTruthy();
+  fireEvent.press(view.getByText('Map'));
+  expect(view.getByText(/Map unavailable/)).toBeTruthy();
   read.mockResolvedValue({
     ...base,
     version: 2,
@@ -726,11 +759,11 @@ it('restores the book after a finale received on refresh, even after manually re
     scrapbook: true,
   });
   fireEvent.press(view.getByText('Refresh'));
-  await view.findByText('Our scrapbook');
+  await view.findByText('The day we made');
   expect(view.getAllByRole('button', { name: /^Revisit / })).toHaveLength(6);
   expect(view.getByText('1 of 5 main stops complete')).toBeTruthy();
-  expect(view.getByText('Optional stop')).toBeTruthy();
-  expect(view.getByText(/Activity skipped/)).toBeTruthy();
+  expect(view.getByText(/Spa · Bonus/)).toBeTruthy();
+  expect(view.getByRole('button', { name: /White Rock Pier.*Activity skipped/ })).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: /Revisit Granville/ }));
   expect(open).toHaveBeenCalledWith('granville', true);
   expect(visit).not.toHaveBeenCalled();
@@ -839,7 +872,7 @@ it('rechecks organizer private replay after expiry and clears the shared page on
   expect(restore).not.toHaveBeenCalled();
   expect(mockPlayer.play).not.toHaveBeenCalled();
   sign.mockResolvedValueOnce('first-link').mockResolvedValueOnce('renewed-link');
-  fireEvent.press(view.getByText('Play video'));
+  fireEvent.press(view.getByText('Replay video'));
   await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
   act(() => mockEvents.get('statusChange')?.({ status: 'error' }));
   fireEvent.press(await view.findByText('Retry playback'));
@@ -859,7 +892,7 @@ it('never lets the live organizer start the adventure or open an unplayed gift',
   read.mockResolvedValue({ ...base, ...partner, beganAt: null });
   const view = render(sharedScreen('dinner'));
   await view.findByText(/once your partner begins/);
-  expect(view.queryByText('Begin')).toBeNull();
+  expect(view.queryByText('Begin our adventure')).toBeNull();
   read.mockResolvedValue({
     ...base,
     ...partner,
@@ -869,7 +902,62 @@ it('never lets the live organizer start the adventure or open an unplayed gift',
   fireEvent.press(view.getByText('Refresh'));
   await view.findByText(/hasn’t been opened/);
   expect(view.queryByText('Open my final capsule')).toBeNull();
-  expect(view.queryByText('Done')).toBeNull();
+  expect(view.queryByText('Mark chapter complete')).toBeNull();
   expect(view.queryByText('Choose photo')).toBeNull();
   expect(sign).not.toHaveBeenCalled();
+});
+
+it('requires a new removal review if the server version changes', async () => {
+  setChapter('dinner', { ...unlocked, photos: [picture] });
+  const view = render(chapterScreen('dinner', true));
+  fireEvent.press(await view.findByText('Edit photo'));
+  fireEvent.press(await view.findByText('Remove photo'));
+  setChapter('dinner', { ...unlocked, photos: [{ ...picture, version: 1 }] }, 3);
+  fireEvent.press(view.getByText('Refresh'));
+  await view.findByText(/Cancel and review the latest version/);
+  expect(view.getByText('Remove from scrapbook')).toBeDisabled();
+  expect(api.editPhoto).not.toHaveBeenCalled();
+});
+it('keeps the original conflicting quiz question and both choices together', async () => {
+  memory.set(
+    'preview.actor.pair.event.one.white-rock.answer',
+    JSON.stringify({ question: 'q1', option: 'b' })
+  );
+  read.mockResolvedValue(status({ ...arrived, responses: { q1: 'a', q2: 'b' } }));
+  const view = render(chapterScreen('white-rock'));
+  await view.findByText('Two different answers');
+  expect(view.getByText('First 1')).toBeTruthy();
+  expect(view.getByText('Second 1')).toBeTruthy();
+  expect(view.queryByText('Second 2')).toBeNull();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('stops an active reveal immediately when Reduce Motion changes', async () => {
+  const setting = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  const listen = jest.spyOn(AccessibilityInfo, 'addEventListener');
+  const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
+    start: jest.fn(),
+    stop: jest.fn(),
+    reset: jest.fn(),
+  } as Animated.CompositeAnimation);
+  try {
+    setChapter('art-gallery', { ...arrived, ...unlocked });
+    const view = render(chapterScreen('art-gallery'));
+    const open = await view.findByText('Open video');
+    setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+    fireEvent.press(open);
+    await view.findByText('Skip animation');
+    // Jest infers the final AccessibilityInfo overload (announcementFinished).
+    const callbacks = listen.mock.calls as unknown as [string, (enabled: boolean) => void][];
+    const event = callbacks.find(([name]) => name === 'reduceMotionChanged');
+    expect(event).toBeDefined();
+    act(() => event![1](true));
+    expect(view.queryByText('Skip animation')).toBeNull();
+    expect(view.getByText('Play video')).toBeTruthy();
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+  } finally {
+    setting.mockRestore();
+    listen.mockRestore();
+    timing.mockRestore();
+  }
 });

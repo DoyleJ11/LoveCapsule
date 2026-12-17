@@ -11,6 +11,7 @@ export default function AdventureLayout() {
     <Stack
       key={entry?.owner}
       screenOptions={{
+        headerShown: false,
         headerStyle: { backgroundColor: colors.background },
         headerTintColor: colors.text,
         contentStyle: { backgroundColor: colors.background },

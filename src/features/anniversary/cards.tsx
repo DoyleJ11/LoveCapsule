@@ -1,57 +1,472 @@
-import { type PropsWithChildren } from 'react';
-import { Text, useColorScheme, View } from 'react-native';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../constants/theme';
-
+import {
+  type ComponentProps,
+  type PropsWithChildren,
+  type ReactNode,
+  useContext,
+  useRef,
+  useEffect,
+} from 'react';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  useColorScheme,
+  useWindowDimensions,
+  type TextStyle,
+} from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { Colors, Spacing, BorderRadius } from '../../constants/theme';
+import { Button as AppButton } from '../../components/Button';
+const palette = {
+  light: {
+    ...Colors.light,
+    text: '#292941',
+    textSecondary: '#605F59',
+    link: '#A34430',
+    wash: '#F9E3D5',
+    sage: '#DDEDE1',
+    positive: '#27614D',
+    alert: '#97342B',
+  },
+  dark: {
+    ...Colors.dark,
+    textSecondary: '#C1C1D1',
+    link: '#F2A890',
+    wash: '#4D3439',
+    sage: '#263F40',
+    positive: '#A8D4BE',
+    alert: '#FFB9A9',
+  },
+};
 export function useColors() {
-  return Colors[useColorScheme() ?? 'light'];
+  return palette[useColorScheme() ?? 'light'];
+}
+export function useStacked() {
+  const { width, fontScale } = useWindowDimensions();
+  return width < 365 || fontScale > 1.18;
+}
+type Icon = ComponentProps<typeof FontAwesome>['name'];
+export function Glyph({ name, size = 16, color }: { name: Icon; size?: number; color?: string }) {
+  const c = useColors();
+  return (
+    <FontAwesome
+      accessible={false}
+      importantForAccessibility="no"
+      name={name}
+      size={size}
+      color={color ?? c.link}
+    />
+  );
 }
 export function Card({ children }: PropsWithChildren) {
-  const colors = useColors();
+  const c = useColors();
+  return <View style={[styles.card, { backgroundColor: c.surface }]}>{children}</View>;
+}
+export function Copy({
+  children,
+  muted,
+  center,
+  style,
+}: PropsWithChildren<{ muted?: boolean; center?: boolean; style?: TextStyle }>) {
+  const c = useColors();
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+    <Text
+      style={[
+        muted ? styles.detail : styles.copy,
+        { color: muted ? c.textSecondary : c.text },
+        center && styles.center,
+        style,
+      ]}
+    >
       {children}
+    </Text>
+  );
+}
+export function Heading({
+  children,
+  center,
+  small,
+}: PropsWithChildren<{ center?: boolean; small?: boolean }>) {
+  const c = useColors();
+  return (
+    <Text
+      accessibilityRole="header"
+      style={[small ? styles.heading : styles.title, { color: c.text }, center && styles.center]}
+    >
+      {children}
+    </Text>
+  );
+}
+export function Display({
+  children,
+  center,
+  size = 32,
+  accent,
+}: PropsWithChildren<{ center?: boolean; size?: number; accent?: boolean }>) {
+  const c = useColors();
+  return (
+    <Text
+      style={[
+        styles.serif,
+        { fontSize: size, lineHeight: Math.ceil(size * 1.22), color: accent ? c.link : c.text },
+        center && styles.center,
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+export function Label({ children }: PropsWithChildren) {
+  const c = useColors();
+  return <Text style={[styles.eyebrow, { color: c.link }]}>{children}</Text>;
+}
+export function Note({
+  children,
+  label = 'A note from Jack',
+}: PropsWithChildren<{ label?: string }>) {
+  const c = useColors();
+  return children ? (
+    <View style={[styles.note, { borderLeftColor: c.primary }]}>
+      <Label>{label}</Label>
+      <Copy style={styles.personal}>{children}</Copy>
+    </View>
+  ) : null;
+}
+export function Status({
+  children,
+  good,
+  icon,
+  warning,
+}: PropsWithChildren<{ good?: boolean; icon: Icon; warning?: boolean }>) {
+  const c = useColors();
+  const color = good ? c.positive : warning ? c.alert : c.textSecondary;
+  return (
+    <View
+      accessible
+      style={[
+        styles.pill,
+        { backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary },
+      ]}
+    >
+      <Glyph size={14} name={icon} color={color} />
+      <Text style={[styles.meta, { color }]}>{children}</Text>
     </View>
   );
 }
-export function Heading({ children }: PropsWithChildren) {
-  const colors = useColors();
+export function Notice({
+  children,
+  good,
+  warning,
+}: PropsWithChildren<{ good?: boolean; warning?: boolean }>) {
+  const c = useColors();
   return (
-    <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>
-      {children}
-    </Text>
+    <View
+      accessible
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+      style={[
+        styles.notice,
+        { backgroundColor: good ? c.sage : warning ? c.wash : c.surfaceSecondary },
+      ]}
+    >
+      <Glyph
+        name={good ? 'check' : warning ? 'exclamation-triangle' : 'info-circle'}
+        color={good ? c.positive : warning ? c.alert : c.link}
+      />
+      <Copy style={styles.detail}>{children}</Copy>
+    </View>
   );
 }
-export function Copy({ children, muted = false }: PropsWithChildren<{ muted?: boolean }>) {
-  const colors = useColors();
+type ButtonProps = ComponentProps<typeof AppButton> & { quiet?: boolean };
+export function Button({ quiet, compact, style, ...props }: ButtonProps) {
+  const c = useColors();
   return (
-    <Text style={[styles.copy, { color: muted ? colors.textSecondary : colors.text }]}>
-      {children}
+    <AppButton
+      {...props}
+      compact={compact}
+      labelColor={props.variant && props.variant !== 'secondary' ? c.onAction : c.link}
+      style={[compact ? styles.compact : styles.action, quiet && styles.quiet, style]}
+    />
+  );
+}
+export function Choice({
+  title,
+  selected = false,
+  saved,
+  onPress,
+  disabled,
+}: {
+  title: string;
+  selected?: boolean;
+  saved?: boolean;
+  disabled?: boolean;
+  onPress?: () => void;
+}) {
+  const c = useColors();
+  const active = saved || selected;
+  return (
+    <Pressable
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={title}
+      accessibilityState={{ selected: active, disabled }}
+      disabled={!onPress || disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.choice,
+        {
+          backgroundColor: saved ? c.sage : selected || pressed ? c.wash : c.surface,
+          borderColor: saved ? c.positive : selected ? c.link : c.border,
+        },
+      ]}
+    >
+      <Glyph
+        name={active ? 'check-circle' : 'circle-thin'}
+        size={22}
+        color={saved ? c.positive : selected ? c.link : c.textSecondary}
+      />
+      <Copy style={styles.strong}>{title}</Copy>
+    </Pressable>
+  );
+}
+export function Row({
+  title,
+  subtitle,
+  icon,
+  art,
+  good,
+  onPress,
+  label,
+}: {
+  title: string;
+  subtitle?: string;
+  icon: Icon;
+  art?: ReactNode;
+  good?: boolean;
+  onPress: () => void;
+  label?: string;
+}) {
+  const c = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label ?? [title, subtitle].filter(Boolean).join(', ')}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: art ? 'transparent' : c.surface, opacity: pressed ? 0.68 : 1 },
+        art ? styles.printRow : null,
+      ]}
+    >
+      {art ?? (
+        <View style={[styles.circle, { backgroundColor: good ? c.sage : c.wash }]}>
+          <Glyph name={icon} size={19} color={good ? c.positive : c.link} />
+        </View>
+      )}
+      <View style={styles.flex}>
+        <Copy style={styles.strong}>{title}</Copy>
+        {subtitle ? (
+          <Copy muted style={styles.meta}>
+            {subtitle}
+          </Copy>
+        ) : null}
+      </View>
+      <Glyph name="chevron-right" size={13} color={c.textSecondary} />
+    </Pressable>
+  );
+}
+export function Meter({ value, total }: { value: number; total: number }) {
+  const c = useColors();
+  return (
+    <View style={styles.meter}>
+      {Array.from({ length: total }, (_, i) => (
+        <View
+          key={i}
+          style={[styles.bar, { backgroundColor: i < value ? c.primaryAction : c.border }]}
+        />
+      ))}
+    </View>
+  );
+}
+export function Pair({ children }: PropsWithChildren) {
+  const stack = useStacked();
+  return <View style={stack ? styles.group : styles.pair}>{children}</View>;
+}
+type Link = { title: string; icon?: Icon; onPress: () => void };
+export function Page({
+  children,
+  title,
+  left,
+  right,
+  refresh,
+  edge,
+  resetKey,
+  banner,
+}: PropsWithChildren<{
+  title: string;
+  left?: Link;
+  right?: Link;
+  refresh?: () => void;
+  edge?: boolean;
+  resetKey?: string;
+  banner?: ReactNode;
+}>) {
+  const c = useColors();
+  const scroll = useRef<ScrollView>(null);
+  useEffect(() => {
+    scroll.current?.scrollTo?.({ y: 0, animated: false });
+  }, [resetKey]);
+  const top = useContext(SafeAreaInsetsContext)?.top ?? 0;
+  const stack = useStacked();
+  const link = (item?: Link) => (item ? <Button {...item} quiet compact /> : null);
+  const heading = (
+    <Text accessibilityRole="header" style={[styles.navigation, { color: c.text }]}>
+      {title}
     </Text>
+  );
+  return (
+    <View style={[styles.screen, { backgroundColor: c.background, paddingTop: top }]}>
+      {stack ? heading : null}
+      <View style={styles.header}>
+        <View style={styles.start}>{link(left)}</View>
+        {!stack ? heading : null}
+        <View style={styles.end}>{link(right)}</View>
+      </View>
+      {banner}
+      <KeyboardAwareScrollView
+        bottomOffset={108}
+        extraKeyboardSpace={108}
+        disableScrollOnKeyboardHide
+        ref={scroll}
+        style={styles.screen}
+        contentContainerStyle={edge ? styles.edge : styles.content}
+        automaticallyAdjustContentInsets={false}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="never"
+      >
+        {children}
+        {refresh ? <Button compact quiet icon="refresh" title="Refresh" onPress={refresh} /> : null}
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 export const styles = {
   screen: { flex: 1 },
-  content: { padding: Spacing.md, gap: Spacing.md, paddingBottom: Spacing.xl },
-  card: { padding: Spacing.md, gap: Spacing.sm, borderWidth: 1, borderRadius: BorderRadius.lg },
-  heading: { fontSize: FontSize.xl, fontWeight: '700' },
-  copy: { fontSize: FontSize.md, lineHeight: 24 },
-  eyebrow: { fontSize: FontSize.xs, letterSpacing: 1.4, fontWeight: '700' },
+  flex: { flex: 1 },
+  edge: { flexGrow: 1 },
+  content: {
+    flexGrow: 1,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.md,
+    paddingBottom: 20,
+    gap: 20,
+  },
+  header: { minHeight: 50, alignItems: 'center', flexDirection: 'row', paddingHorizontal: 4 },
+  start: { flex: 1, alignItems: 'flex-start' },
+  end: { flex: 1, alignItems: 'flex-end' },
+  navigation: {
+    fontSize: 17,
+    fontWeight: '600',
+    lineHeight: 22,
+    textAlign: 'center',
+    flexShrink: 1,
+  },
+  centered: { alignItems: 'center' },
+  center: { textAlign: 'center' },
+  middle: { flexGrow: 1, justifyContent: 'center', gap: 16 },
+  spread: { flexGrow: 1, justifyContent: 'space-between', gap: 20 },
+  card: { padding: 16, gap: 12, borderRadius: BorderRadius.lg },
+  title: { fontSize: 28, lineHeight: 35, fontWeight: '700' },
+  heading: { fontSize: 22, lineHeight: 28, fontWeight: '700' },
+  eyebrow: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+    flexShrink: 1,
+  },
+  copy: { fontSize: 16, lineHeight: 24, flexShrink: 1 },
+  detail: { fontSize: 14, lineHeight: 20, flexShrink: 1 },
+  personal: { fontSize: 17, lineHeight: 26 },
+  meta: { fontSize: 13, lineHeight: 18, fontWeight: '500', flexShrink: 1 },
+  strong: { fontSize: 16, fontWeight: '600', lineHeight: 22 },
+  serif: { fontFamily: 'Georgia', fontStyle: 'italic' },
+  note: { paddingLeft: 14, borderLeftWidth: 3, gap: 6 },
   nav: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
-    gap: Spacing.sm,
+    gap: 8,
   },
-  group: { gap: Spacing.sm },
-  question: { paddingVertical: Spacing.sm, gap: Spacing.sm },
-  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: BorderRadius.md },
-  video: { width: '100%', aspectRatio: 16 / 9 },
-  input: {
-    padding: Spacing.sm,
-    borderRadius: BorderRadius.sm,
+  group: { gap: 8 },
+  question: { paddingVertical: 8, gap: 8 },
+  pair: { flexDirection: 'row', gap: 10 },
+  half: { flexGrow: 1, flexBasis: 0 },
+  circle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pill: {
+    borderRadius: 9999,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    justifyContent: 'center',
+    minWidth: 110,
+    maxWidth: '100%',
+  },
+  row: {
+    minHeight: 62,
+    padding: 12,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  printRow: { padding: 0, minHeight: 72 },
+  notice: { padding: 16, borderRadius: 12, alignItems: 'center', flexDirection: 'row', gap: 12 },
+  action: { minHeight: 52, paddingHorizontal: 10, borderRadius: 12 },
+  compact: { minHeight: 44, paddingHorizontal: 7 },
+  quiet: { backgroundColor: 'transparent', borderWidth: 0 },
+  choice: {
+    borderRadius: 16,
     borderWidth: 1,
-    fontSize: FontSize.md,
-    minHeight: 44,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
   },
+  meter: { flexDirection: 'row', gap: 5 },
+  bar: { flex: 1, height: 6, borderRadius: 4 },
+  frame: { width: '100%', borderRadius: 16 },
+  story: { gap: 12, flexGrow: 1, justifyContent: 'center' },
+  empty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 8,
+  },
+  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 16 },
+  loading: { justifyContent: 'center' },
+  inverse: { color: 'white' },
+  video: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#10101C',
+  },
+  input: { padding: 12, borderRadius: 12, borderWidth: 1, fontSize: 16, minHeight: 52 },
 } as const;

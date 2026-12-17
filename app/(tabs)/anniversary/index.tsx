@@ -1,9 +1,17 @@
 import { useContext } from 'react';
-import { ScrollView } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
-import { Button } from '../../../src/components/Button';
+
 import { AdventureAccess } from '../../../src/features/anniversary/access';
-import { Card, Copy, Heading, styles } from '../../../src/features/anniversary/cards';
+import {
+  Button,
+  Copy,
+  Heading,
+  Label,
+  Page,
+  Status,
+  styles,
+} from '../../../src/features/anniversary/cards';
 import { Journey } from '../../../src/features/anniversary/Journey';
 
 export default function Anniversary() {
@@ -26,40 +34,67 @@ export default function Anniversary() {
         back={() => router.replace('/anniversary')}
       />
     );
+  return <Sessions runs={runs} refresh={refresh} />;
+}
+export function Sessions({
+  runs,
+  refresh,
+}: {
+  runs: import('../../../src/types/adventure').Discovery[];
+  refresh: () => void;
+}) {
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Heading>Choose a session</Heading>
-      <Copy>Live changes reach your partner. Each preview has its own progress and photos.</Copy>
-      {runs
-        .filter((r) => r.organizer)
-        .map(({ run, mode }) => (
-          <Card key={run}>
-            <Heading>{mode === 'live' ? 'LIVE · Partner' : 'PREVIEW · Rehearsal'}</Heading>
-            <Copy muted>Dec 20, 2026 · Session {run.slice(0, 8)}</Copy>
-            {mode === 'preview' ? (
+    <Page title="Controls" right={{ title: 'Refresh', icon: 'refresh', onPress: refresh }}>
+      <View style={styles.middle}>
+        <Label>December 20, 2026</Label>
+        <Heading>Choose a session</Heading>
+        <Copy>Live changes reach your partner. Each preview has its own progress and photos.</Copy>
+        {runs
+          .filter((r) => r.organizer)
+          .map(({ run, mode }) => {
+            const controls = (
               <Button
-                title="Play preview"
-                icon="map"
-                onPress={() => router.push({ pathname: '/anniversary/visit', params: { run } })}
+                title={mode === 'live' ? 'Live controls' : 'Preview controls'}
+                icon="wrench"
+                variant={mode === 'live' ? 'primary' : 'secondary'}
+                onPress={() => router.push({ pathname: '/anniversary/controls', params: { run } })}
               />
-            ) : (
-              <Button
-                title="Shared scrapbook"
-                icon="book"
-                onPress={() =>
-                  router.push({ pathname: '/anniversary/visit', params: { run, view: 'book' } })
-                }
-              />
-            )}
-            <Button
-              title={mode === 'live' ? 'Live controls' : 'Preview controls'}
-              icon="wrench"
-              variant={mode === 'live' ? 'primary' : 'secondary'}
-              onPress={() => router.push({ pathname: '/anniversary/controls', params: { run } })}
-            />
-          </Card>
-        ))}
-      <Button title="Refresh" icon="refresh" onPress={refresh} />
-    </ScrollView>
+            );
+            return (
+              <View key={run} style={styles.group}>
+                <View style={styles.nav}>
+                  <Label>
+                    {mode === 'live' ? 'Partner' : 'Rehearsal'} / {run.slice(0, 8)}
+                  </Label>
+                  <Status
+                    icon={mode === 'live' ? 'shield' : 'eye'}
+                    good={mode === 'preview'}
+                    warning={mode === 'live'}
+                  >
+                    {mode === 'live' ? 'LIVE' : 'PREVIEW'}
+                  </Status>
+                </View>
+                {mode === 'live' ? controls : null}
+                {mode === 'preview' ? (
+                  <Button
+                    title="Play preview"
+                    icon="map"
+                    onPress={() => router.push({ pathname: '/anniversary/visit', params: { run } })}
+                  />
+                ) : (
+                  <Button
+                    title="Shared scrapbook"
+                    icon="book"
+                    onPress={() =>
+                      router.push({ pathname: '/anniversary/visit', params: { run, view: 'book' } })
+                    }
+                  />
+                )}
+                {mode === 'preview' ? controls : null}
+              </View>
+            );
+          })}
+      </View>
+    </Page>
   );
 }

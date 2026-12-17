@@ -2,11 +2,23 @@ import type { Discovery } from '../../types/adventure';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { Button } from '../../components/Button';
+import { View } from 'react-native';
 import { Denied, sign } from './api';
-import { Card, Copy, Heading, styles } from './cards';
+import { Button, Copy, Heading, Notice, styles } from './cards';
 
-export function Player({ run, id, deny }: { run: Discovery; id: string; deny: () => void }) {
+export function Player({
+  run,
+  id,
+  deny,
+  onPlayback,
+  label = 'Play video',
+}: {
+  onPlayback?: () => void;
+  label?: string;
+  run: Discovery;
+  id: string;
+  deny: () => void;
+}) {
   const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'failed' | 'ended'>('idle');
   const player = useVideoPlayer(null, (p) => {
     p.audioMixingMode = 'doNotMix';
@@ -50,6 +62,7 @@ export function Player({ run, id, deny }: { run: Discovery; id: string; deny: ()
     if (phase !== 'failed') position.current = 0;
     loading.current = true;
     player.pause();
+    onPlayback?.();
     setPhase('loading');
     try {
       const uri = await sign(run, id, signal);
@@ -69,20 +82,36 @@ export function Player({ run, id, deny }: { run: Discovery; id: string; deny: ()
     }
   }
   return (
-    <Card>
-      <Heading>Your video</Heading>
-      {phase !== 'idle' && phase !== 'failed' ? (
-        <VideoView style={styles.video} player={player} nativeControls contentFit="contain" />
-      ) : null}
-      {phase === 'failed' ? (
-        <Copy>Couldn’t play the video. Retry to renew access. Your progress is still here.</Copy>
+    <View style={phase === 'idle' ? styles.group : styles.spread}>
+      {phase !== 'idle' ? (
+        <View style={styles.middle}>
+          {phase === 'failed' ? (
+            <>
+              <Heading center>Playback interrupted</Heading>
+              <Notice warning>
+                Couldn’t play the video. Retry to renew access. Your progress is still here.
+              </Notice>
+            </>
+          ) : phase === 'loading' ? (
+            <View style={[styles.video, styles.centered, styles.loading]}>
+              <Copy style={styles.inverse}>Loading video…</Copy>
+            </View>
+          ) : (
+            <VideoView style={styles.video} player={player} nativeControls contentFit="contain" />
+          )}
+          <Copy muted>
+            Tap the player to pause or skip ahead. Check your volume and headphones for sound.
+          </Copy>
+        </View>
       ) : null}
       <Button
         title={
           phase === 'failed'
             ? 'Retry playback'
             : phase === 'idle' || phase === 'loading'
-              ? 'Play video'
+              ? phase === 'loading'
+                ? 'Starting playback…'
+                : label
               : 'Replay video'
         }
         loading={phase === 'loading'}
@@ -90,9 +119,11 @@ export function Player({ run, id, deny }: { run: Discovery; id: string; deny: ()
         variant="primary"
         onPress={play}
       />
-      <Copy muted>
-        Use the player to pause or skip ahead. Check your volume and headphones for sound.
-      </Copy>
-    </Card>
+      {phase === 'idle' && label === 'Play video' ? (
+        <Copy muted center>
+          Check your volume or put on headphones.
+        </Copy>
+      ) : null}
+    </View>
   );
 }

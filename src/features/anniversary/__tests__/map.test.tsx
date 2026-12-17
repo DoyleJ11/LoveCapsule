@@ -37,13 +37,17 @@ it('keeps all numbered pins and list entries ordered while intentionally selecti
   const markers = view.UNSAFE_getAllByType('Marker' as never);
   expect(markers.map((m) => m.props.identifier)).toEqual(ids);
   expect(markers.map((m) => m.props.title)).toEqual(ids.map((id, i) => i + 1 + ' · ' + titles[id]));
+  fireEvent.press(markers[4]);
+  expect(open).not.toHaveBeenCalled();
+  expect(view.getByText('Robson Square')).toBeTruthy();
+  fireEvent.press(view.getByText('View chapter'));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenLastCalledWith('robson');
+  fireEvent.press(view.getByText('List'));
   expect(
     view.getAllByRole('button', { name: /^Visit / }).map((b) => b.props.accessibilityLabel)
   ).toEqual(ids.map((id) => 'Visit ' + titles[id] + ', Arrival pending'));
-  expect(view.getByText(/0 of 5 main stops complete/)).toBeTruthy();
-  fireEvent.press(markers[4]);
-  expect(open).toHaveBeenCalledTimes(1);
-  expect(open).toHaveBeenLastCalledWith('robson');
+  expect(view.getByText(/0 of 5 complete/)).toBeTruthy();
   fireEvent.press(view.getByRole('button', { name: /Visit Vancouver/ }));
   expect(open).toHaveBeenLastCalledWith('art-gallery');
   expect(isStop('__proto__')).toBe(false);

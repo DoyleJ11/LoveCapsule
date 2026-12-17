@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import { Button } from '../../components/Button';
+
 import type {
   AdventureChapter,
   Dashboard,
@@ -10,7 +10,19 @@ import type {
   Repair,
 } from '../../types/adventure';
 import { dashboard, recover, type Recovery } from './api';
-import { Card, Copy, Heading, styles, useColors } from './cards';
+import {
+  Button,
+  Copy,
+  Heading,
+  Label,
+  Page,
+  Notice,
+  Status,
+  Choice,
+  Row,
+  styles,
+  Glyph,
+} from './cards';
 import { ordered, titles } from './stops';
 import { usePending, type Sync } from './usePending';
 import { useProgress } from './useProgress';
@@ -65,82 +77,70 @@ function warning(a: Action) {
 
 type Props = { owner: string; run: Discovery; onReset: () => void };
 export function Organizer({ owner, run, onReset }: Props) {
-  const colors = useColors();
   const load = useCallback((signal: AbortSignal) => dashboard(run, signal), [run]);
   const { status, offline, locked, lastSync, refresh, deny } = useProgress(load);
-  const live = run.mode === 'live';
-  const identity = (live ? 'LIVE' : 'PREVIEW') + ' · ' + run.run.slice(0, 8);
-  return (
-    <ScrollView
-      style={{ backgroundColor: colors.background }}
-      contentContainerStyle={styles.content}
-      stickyHeaderIndices={[0]}
-    >
-      <View style={{ backgroundColor: colors.background }}>
-        <View style={styles.nav}>
-          <Text style={[styles.eyebrow, { color: live ? colors.destructiveAction : colors.text }]}>
-            {identity}
-          </Text>
-          <Button compact title="Refresh" icon="refresh" onPress={() => refresh()} />
+  if (!status)
+    return (
+      <Page title="Recovery" left={{ title: 'Sessions', icon: 'chevron-left', onPress: onReset }}>
+        <View style={styles.middle}>
+          <Heading center>
+            {locked
+              ? 'Access is no longer available.'
+              : offline
+                ? 'Reconnect and retry.'
+                : 'Checking organizer access…'}
+          </Heading>
+          <Button title="Refresh" onPress={() => refresh()} />
         </View>
-      </View>
-      {offline ? (
-        <Copy>Offline or unable to refresh. Check the last confirmation before retrying.</Copy>
-      ) : null}
-      {status ? (
-        <>
-          <Heading>{live ? 'Live recovery' : 'Preview controls'}</Heading>
-          <Copy>
-            Dec 20, 2026 · Event {status.event.slice(0, 8)} · Revision {status.revision}
-          </Copy>
-          <Copy>
-            {live
-              ? 'Participant · ' + status.participant
-              : 'Only this rehearsal changes. Live progress stays intact.'}
-          </Copy>
-          <Copy muted>
-            Version {status.version} · {status.beganAt ? 'Started' : 'Awaiting Begin'} · Last
-            confirmed {lastSync?.toLocaleTimeString()}
-          </Copy>
-          <Actions
-            status={status}
-            offline={offline}
-            onReset={onReset}
-            sync={{
-              run,
-              refresh,
-              deny,
-              scope: [run.mode, owner, status.event, run.run, 'controls'].join('.'),
-            }}
-          />
-        </>
-      ) : (
-        <Copy>
-          {locked
-            ? 'Access is no longer available.'
-            : offline
-              ? 'Reconnect and retry.'
-              : 'Checking organizer access…'}
-        </Copy>
-      )}
-    </ScrollView>
+      </Page>
+    );
+  return (
+    <Actions
+      status={status}
+      offline={offline}
+      onReset={onReset}
+      lastSync={lastSync}
+      sync={{
+        run,
+        refresh,
+        deny,
+        scope: [run.mode, owner, status.event, run.run, 'controls'].join('.'),
+      }}
+    />
   );
 }
-
 function Actions({
   status,
+  lastSync,
   sync,
   offline,
   onReset,
 }: {
   status: Dashboard;
+  lastSync?: Date;
   sync: Sync;
   offline: boolean;
   onReset: () => void;
 }) {
   const [selected, select] = useState<AdventureChapter>();
   const [repair, setRepair] = useState<Repair[]>();
-  const [proposal, propose] = useState<Action>();
+  const [proposal, review] = useState<Action & { version: number }>();
+  const [session, setSession] = useState(false);
+  const [overview, setOverview] = useState(false);
+  const [result, setResult] = useState<Action>();
+  const [ack, setAck] = useState<number>();
+  function propose(action?: Action) {
+    review(action ? { ...action, version: status.version } : undefined);
+  }
+  function home() {
+    select(undefined);
+    setSession(false);
+    setRepair(undefined);
+    review(undefined);
+    setOverview(true);
+    setAck(draft.receipt);
+  }
+
   const { run } = sync;
   const preview = run.mode === 'preview';
   const draft = usePending<Recovery>(sync, 'recovery', async (intent) => {
@@ -173,176 +173,384 @@ function Actions({
     return (
       <Button
         key={action}
+        icon={
+          action === 'unlock_all'
+            ? 'exclamation-triangle'
+            : action === 'reset_preview'
+              ? 'refresh'
+              : undefined
+        }
+        variant={
+          ['unlock_all', 'reset_preview', 'enable_now'].includes(action)
+            ? 'destructive'
+            : 'secondary'
+        }
         title={labels[action]}
         disabled={disabled}
         onPress={() => propose({ action, chapter })}
       />
     );
   }
-  const target =
-    (preview ? 'PREVIEW' : 'LIVE · ' + status.participant) + ' · ' + run.run.slice(0, 8);
-  const decision = proposal ? (
-    <Card>
-      <Heading>{description(proposal)}</Heading>
-      <Copy>{target}</Copy>
-      <Copy>{warning(proposal)}</Copy>
-      <Button
-        title={
-          dinnerArrival(proposal)
-            ? 'Confirm dinner arrival'
-            : 'Confirm · ' + labels[proposal.action]
-        }
-        variant="destructive"
-        disabled={disabled}
-        onPress={() => {
-          const intent = { ...proposal, confirm: true, request: randomUUID() };
-          propose(undefined);
-          setRepair(undefined);
-          void draft.submit(intent);
-        }}
-      />
-      <Button title="Cancel" onPress={() => propose(undefined)} />
-    </Card>
-  ) : null;
-  return (
-    <>
-      <Card>
-        <Heading>Session status</Heading>
-        <Copy>
-          {status.available
-            ? status.dateBypass
-              ? 'Release date bypassed'
-              : 'Released'
-            : 'Before release'}{' '}
-          · {status.gpsBypass ? 'Ordinary GPS bypassed' : 'Location checks on'}
-        </Copy>
-        <Copy>{stops.reduce((n, s) => n + s.visit.pending, 0)} pending photo uploads</Copy>
-        {draft.error ? <Copy>{draft.error}</Copy> : null}
-        {draft.loading && draft.error ? (
-          <Button title="Retry local request" onPress={draft.retry} />
-        ) : null}
-        {draft.pending ? (
-          <>
-            <Copy>
-              {description(draft.pending)} · {target}
+
+  const active = selected && status.chapters[selected];
+  const total = stops.reduce((n, s) => n + s.visit.pending, 0);
+  const release = status.available
+    ? status.dateBypass
+      ? 'Release date bypassed'
+      : 'Released'
+    : 'Before release';
+  const summary = (
+    <Copy muted>
+      {release} · {status.gpsBypass ? 'Ordinary GPS bypassed' : 'Location checks on'} ·{' '}
+      {status.beganAt ? 'Started' : 'Awaiting Begin'} · Version {status.version} · Last confirmed{' '}
+      {lastSync?.toLocaleTimeString()}
+    </Copy>
+  );
+  const log = (
+    <View style={styles.group}>
+      <Heading small>Recent confirmations</Heading>
+      {status.recent.length ? (
+        status.recent.map((row, i) => (
+          <View key={i}>
+            <Copy>{description({ action: row.action, chapter: row.chapter ?? undefined })}</Copy>
+            <Copy muted>
+              {new Date(row.at).toLocaleTimeString()} · Version {row.version} ·{' '}
+              {Object.keys(
+                row.chapter ? (row.changes[row.chapter] ?? row.changes) : row.changes
+              ).join(', ') || 'No changes'}
             </Copy>
-            <Button
-              title="Retry unconfirmed action"
-              disabled={
-                draft.loading || (!status.available && draft.pending.action !== 'enable_now')
-              }
-              loading={draft.busy}
-              onPress={() => draft.submit(draft.pending!)}
-            />
-            {!draft.busy ? <Button title="Stop retrying" onPress={draft.discard} /> : null}
-          </>
-        ) : null}
-        {draft.receipt !== undefined ? <Copy>Confirmed at version {draft.receipt}</Copy> : null}
-        {!status.available ? actionButton('enable_now') : null}
-      </Card>
-      {decision}
-      {!proposal && status.available ? (
+          </View>
+        ))
+      ) : (
+        <Copy muted>No organizer actions yet.</Copy>
+      )}
+    </View>
+  );
+  const receipt = draft.receipt !== undefined && draft.receipt !== ack;
+  const before = !status.available;
+  const previewStart = preview && !overview && !session && !selected;
+  const cancel = () => {
+    if (proposal) review(undefined);
+    else if (repair) setRepair(undefined);
+    else if (session || selected || receipt) home();
+    else if (preview && overview) setOverview(false);
+    else onReset();
+  };
+  const changed = proposal && proposal.version !== status.version;
+  const stage = offline
+    ? 'offline'
+    : draft.pending
+      ? 'pending'
+      : receipt
+        ? 'receipt'
+        : proposal
+          ? 'review'
+          : before
+            ? 'locked'
+            : session
+              ? 'session'
+              : repair
+                ? 'repair'
+                : active
+                  ? 'stop'
+                  : previewStart
+                    ? 'preview'
+                    : 'overview';
+  return (
+    <Page
+      title={proposal ? 'Review' : preview ? 'Controls' : 'Recovery'}
+      resetKey={stage}
+      left={{
+        title: proposal || session || active || receipt ? 'Back' : 'Sessions',
+        icon: 'chevron-left',
+        onPress: cancel,
+      }}
+      right={{ title: 'Refresh', icon: 'refresh', onPress: () => sync.refresh() }}
+    >
+      <View style={styles.nav}>
+        <Status icon={preview ? 'eye' : 'shield'} good={preview} warning={!preview}>
+          {preview ? 'PREVIEW' : 'LIVE'}
+        </Status>
+        <Copy muted>
+          {preview ? 'Rehearsal' : status.participant} · {run.run.slice(0, 8)}
+        </Copy>
+      </View>
+      {draft.error ? <Notice warning>{draft.error}</Notice> : null}
+      {draft.loading && draft.error ? (
+        <Button title="Retry local request" onPress={draft.retry} />
+      ) : null}
+      {offline ? (
         <>
-          <Heading>Stops</Heading>
-          {stops.map(({ id, visit }) => (
-            <Card key={id}>
-              <Heading>
-                {visit.order} · {titles[id]}
-              </Heading>
-              <Copy>
-                {visit.location ? 'Arrived' : 'Arrival pending'} ·{' '}
-                {visit.activity.replaceAll('_', ' ')} ·{' '}
-                {visit.completion ? 'Completed' : 'Unfinished'}
-              </Copy>
-              <Copy muted>
-                {visit.mediaReady === null
-                  ? 'No video'
-                  : (visit.mediaReady ? 'Media ready' : 'Media missing') +
-                    ' · ' +
-                    (visit.opened ? 'Opened' : visit.video ? 'Available' : 'Locked')}{' '}
-                · {visit.pending} uploads pending
-              </Copy>
-              <Button
-                title={selected === id ? 'Close actions' : 'Manage ' + titles[id]}
-                onPress={() => {
-                  select(selected === id ? undefined : id);
-                  setRepair(undefined);
-                }}
-              />
-              {selected === id ? (
-                <View style={styles.group}>
-                  {!visit.location ? actionButton('location', id) : null}
-                  {visit.activity !== 'completed' && visit.activity !== 'skipped' ? (
-                    <>
-                      {actionButton('skip', id)}
-                      {actionButton('complete_activity', id)}
-                    </>
-                  ) : null}
-                  {id !== 'head-spa' && !visit.video
-                    ? actionButton(id === 'dinner' ? 'finale' : 'reveal', id)
-                    : null}
-                  {!visit.completion ? actionButton('complete', id) : null}
-                  <Button
-                    title={repair ? 'Cancel repair' : 'Repair progress'}
-                    disabled={disabled}
-                    onPress={() => setRepair(repair ? undefined : [])}
-                  />
-                  {repair ? (
-                    <>
-                      <Copy>Choose only the progress to restore.</Copy>
-                      {repairOptions.map((axis) => (
-                        <Button
-                          key={axis}
-                          title={labels[axis]}
-                          icon={repair.includes(axis) ? 'check-square-o' : 'square-o'}
-                          accessibilityState={{ selected: repair.includes(axis) }}
-                          onPress={() => toggle(axis)}
-                        />
-                      ))}
-                      <Button
-                        title="Review repair"
-                        disabled={!repair.length || disabled}
-                        onPress={() => propose({ action: 'repair', chapter: id, repair })}
-                      />
-                    </>
-                  ) : null}
-                </View>
-              ) : null}
-            </Card>
-          ))}
-          <Card>
+          <View style={styles.middle}>
+            <Label>Last confirmed / v{status.version}</Label>
+            <Heading>Reconnecting</Heading>
+            {summary}
+            <Notice>
+              Offline. Recovery actions are paused. {total} pending photo uploads at last check.
+            </Notice>
+          </View>
+          <Button
+            title="Retry connection"
+            icon="refresh"
+            onPress={() => sync.refresh()}
+            variant="primary"
+          />
+        </>
+      ) : draft.pending ? (
+        <>
+          <View style={styles.middle}>
+            <Heading>{draft.busy ? 'Sending request' : 'Change unconfirmed'}</Heading>
+            <Copy>{description(draft.pending)}</Copy>
+            <Notice>
+              {draft.busy
+                ? 'Other recovery actions are paused while this request is pending.'
+                : 'Check recent confirmations before retrying. Stopping retries won’t undo a change that already reached the server.'}
+            </Notice>
+            {log}
+          </View>
+          <Button
+            title={draft.busy ? 'Waiting for confirmation' : 'Retry unconfirmed action'}
+            icon="refresh"
+            variant="primary"
+            disabled={draft.loading || (before && draft.pending.action !== 'enable_now')}
+            loading={draft.busy}
+            onPress={() => {
+              setResult(draft.pending);
+              void draft.submit(draft.pending!);
+            }}
+          />
+          {!draft.busy ? <Button quiet title="Stop retrying" onPress={draft.discard} /> : null}
+        </>
+      ) : receipt ? (
+        <>
+          <View style={styles.middle}>
+            <View style={styles.centered}>
+              <Glyph name="check-circle" size={36} />
+            </View>
+            <Heading center>{result ? description(result) : 'Action confirmed'}</Heading>
+            <Notice good>Confirmed at version {draft.receipt}</Notice>
+            {log}
+          </View>
+          <Button variant="primary" title="Return to stops" onPress={home} />
+        </>
+      ) : proposal ? (
+        <>
+          <View style={styles.middle}>
+            <View style={styles.centered}>
+              <Glyph name="exclamation-triangle" size={36} />
+            </View>
+            <Heading center>
+              {changed
+                ? 'Progress changed'
+                : dinnerArrival(proposal)
+                  ? 'Confirm dinner arrival?'
+                  : labels[proposal.action] + '?'}
+            </Heading>
+            {proposal.chapter ? <Copy center>{titles[proposal.chapter]}</Copy> : null}
+            {proposal.repair?.map((axis) => (
+              <Choice key={axis} title={labels[axis]} selected />
+            ))}
+            <Notice warning={!!changed}>
+              {changed
+                ? 'Review the latest progress before making another change.'
+                : warning(proposal)}
+            </Notice>
+          </View>
+          {changed ? (
+            <Button title="Review latest progress" onPress={home} />
+          ) : (
+            <Button
+              title={
+                dinnerArrival(proposal)
+                  ? 'Confirm dinner arrival'
+                  : 'Confirm · ' + labels[proposal.action]
+              }
+              variant="destructive"
+              disabled={disabled}
+              onPress={() => {
+                const { version, ...action } = proposal;
+                if (version !== status.version) return;
+                const intent = { ...action, confirm: true, request: randomUUID() };
+                setResult(action);
+                review(undefined);
+                setRepair(undefined);
+                void draft.submit(intent);
+              }}
+            />
+          )}
+          <Button quiet title="Cancel" onPress={cancel} />
+        </>
+      ) : before ? (
+        <>
+          <View style={styles.middle}>
+            <Label>Dec 20 · Event {status.event.slice(0, 8)}</Label>
+            <Heading>Before release</Heading>
+            <Copy>
+              The adventure is hidden until midnight in Vancouver. Arrival, video and finale
+              controls aren’t available yet.
+            </Copy>
+            <Notice>
+              Enabling this session does not record dinner arrival or grant the finale.
+            </Notice>
+          </View>
+          {actionButton('enable_now')}
+          <Button quiet title="Back to sessions" onPress={onReset} />
+        </>
+      ) : session ? (
+        <>
+          <View style={styles.group}>
             <Heading>Session controls</Heading>
+            {summary}
+            <Copy muted>{total} pending photo uploads</Copy>
+          </View>
+          <View style={styles.group}>
             {!status.gpsBypass ? actionButton('disable_gps') : null}
             {status.chapters.dinner && !status.chapters.dinner.video
               ? actionButton('finale', 'dinner')
               : null}
             {actionButton('unlock_all')}
-            {preview ? actionButton('reset_preview') : null}
-          </Card>
+          </View>
+          <Copy muted>
+            Disabling location checks never counts as dinner arrival. Diary reveals stay separate.
+          </Copy>
+          {log}
+          <Button quiet title="Back to all stops" onPress={home} />
         </>
-      ) : null}
-      <Card>
-        <Heading>Recent confirmations</Heading>
-        {status.recent.length ? (
-          status.recent.map((row, index) => {
-            const changes = row.chapter ? row.changes[row.chapter] : undefined;
-            const keys = Object.keys(changes ?? row.changes);
-            return (
-              <View key={index}>
-                <Copy>
-                  {description({ action: row.action, chapter: row.chapter ?? undefined })}
-                </Copy>
-                <Copy muted>
-                  {new Date(row.at).toLocaleTimeString()} · Version {row.version} ·{' '}
-                  {keys.join(', ') || 'No changes'}
-                </Copy>
+      ) : selected && active ? (
+        <>
+          <View style={styles.group}>
+            <Label>
+              Stop {active.order} / {titles[selected]}
+            </Label>
+            <Heading>{repair ? 'Repair progress' : 'Manage stop'}</Heading>
+            <Copy muted>
+              {active.location ? 'Arrived' : 'Arrival pending'} ·{' '}
+              {active.activity.replaceAll('_', ' ')} ·{' '}
+              {active.completion ? 'Completed' : 'Unfinished'}
+            </Copy>
+            <Copy muted>
+              {active.mediaReady === null
+                ? 'No video'
+                : (active.mediaReady ? 'Media ready' : 'Media missing') +
+                  ' · ' +
+                  (active.opened ? 'Opened' : active.video ? 'Available' : 'Locked')}{' '}
+              · {active.pending} uploads pending
+            </Copy>
+          </View>
+          {repair ? (
+            <>
+              <Copy>Choose only the progress to restore.</Copy>
+              <View style={styles.group}>
+                {repairOptions.map((axis) => (
+                  <Choice
+                    key={axis}
+                    title={labels[axis]}
+                    selected={repair.includes(axis)}
+                    onPress={() => toggle(axis)}
+                  />
+                ))}
               </View>
-            );
-          })
-        ) : (
-          <Copy muted>No organizer actions yet.</Copy>
-        )}
-      </Card>
-    </>
+              <Notice>
+                Finishing an activity at an unlocked stop can make the video available.
+              </Notice>
+              <Button
+                variant="primary"
+                icon="wrench"
+                title="Review repair"
+                disabled={!repair.length || disabled}
+                onPress={() => propose({ action: 'repair', chapter: selected, repair })}
+              />
+              <Button quiet title="Cancel repair" onPress={cancel} />
+            </>
+          ) : (
+            <>
+              <View style={styles.group}>
+                {!active.location ? actionButton('location', selected) : null}
+                {active.activity !== 'completed' && active.activity !== 'skipped' ? (
+                  <>
+                    {actionButton('skip', selected)}
+                    {actionButton('complete_activity', selected)}
+                  </>
+                ) : null}
+                {selected !== 'head-spa' && !active.video
+                  ? actionButton(selected === 'dinner' ? 'finale' : 'reveal', selected)
+                  : null}
+                {!active.completion ? actionButton('complete', selected) : null}
+              </View>
+              <Button
+                title="Repair progress"
+                icon="wrench"
+                disabled={disabled}
+                onPress={() => setRepair([])}
+              />
+              <Copy muted>
+                Review each change before it reaches {preview ? 'your rehearsal' : 'your partner'}.
+                Photos and answers stay intact.
+              </Copy>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <View style={styles.group}>
+            <Heading>{preview ? 'Preview controls' : 'Live recovery'}</Heading>
+            <Copy muted>
+              Dec 20 · Event {status.event.slice(0, 8)} · Revision {status.revision}
+            </Copy>
+            {summary}
+          </View>
+          {previewStart ? (
+            <>
+              <Notice>Only this rehearsal changes. Live progress stays intact.</Notice>
+              <Button title="Manage stops" onPress={() => setOverview(true)} />
+            </>
+          ) : (
+            <View style={styles.group}>
+              {stops.map(({ id, visit: v }) => (
+                <Row
+                  key={id}
+                  title={titles[id]}
+                  label={'Manage ' + titles[id]}
+                  icon={
+                    v.completion
+                      ? 'check'
+                      : id === 'dinner'
+                        ? 'lock'
+                        : id === 'head-spa'
+                          ? 'leaf'
+                          : 'map-marker'
+                  }
+                  good={v.completion}
+                  subtitle={
+                    (v.completion ? 'Done' : v.location ? 'Arrived' : 'Arrival pending') +
+                    ' · ' +
+                    (v.pending
+                      ? v.pending + ' pending'
+                      : v.opened
+                        ? 'Video opened'
+                        : v.video
+                          ? 'Video ready'
+                          : v.mediaReady === null
+                            ? 'No video'
+                            : 'Video locked')
+                  }
+                  onPress={() => select(id)}
+                />
+              ))}
+            </View>
+          )}
+          <Button icon="wrench" title="Session controls" onPress={() => setSession(true)} />
+          {previewStart ? (
+            <>
+              <Heading small>Start another rehearsal</Heading>
+              <Copy muted>
+                Resetting retires this preview and its memories. You’ll review the reset first.
+              </Copy>
+              {actionButton('reset_preview')}
+            </>
+          ) : null}
+        </>
+      )}
+    </Page>
   );
 }

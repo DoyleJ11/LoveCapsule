@@ -86,7 +86,7 @@ it('shows only explicit date recovery while locked and clears all controls after
 
 it('confirms dinner arrival explicitly even for a multi-axis repair', async () => {
   const view = viewFor();
-  fireEvent.press(await view.findByText('Manage The Mackenzie Room'));
+  fireEvent.press(await view.findByRole('button', { name: 'Manage The Mackenzie Room' }));
   fireEvent.press(view.getByText('Repair progress'));
   fireEvent.press(view.getAllByText('Unlock location').at(-1)!);
   fireEvent.press(view.getAllByText('Complete activity without photo').at(-1)!);
@@ -107,9 +107,11 @@ it('confirms dinner arrival explicitly even for a multi-axis repair', async () =
 
 it('shows emergency scope, cancellation and no live reset or spa reveal', async () => {
   const view = viewFor();
-  fireEvent.press(await view.findByText('Manage Heaven Head Spa'));
+  fireEvent.press(await view.findByRole('button', { name: 'Manage Heaven Head Spa' }));
   expect(view.queryByText('Reveal video')).toBeNull();
   expect(view.queryByText('Reset preview')).toBeNull();
+  fireEvent.press(view.getByText('Back'));
+  fireEvent.press(view.getByText('Session controls'));
   fireEvent.press(view.getByText('Unlock all adventure videos'));
   expect(view.getByText(/including the finale/)).toBeTruthy();
   fireEvent.press(view.getByText('Cancel'));
@@ -120,7 +122,7 @@ it('shows emergency scope, cancellation and no live reset or spa reveal', async 
 it('restores the exact unconfirmed request after relaunch, reports a receipt only after success', async () => {
   send.mockRejectedValueOnce(new Error('lost'));
   const view = viewFor();
-  fireEvent.press(await view.findByText('Manage White Rock Pier'));
+  fireEvent.press(await view.findByRole('button', { name: 'Manage White Rock Pier' }));
   fireEvent.press(view.getByText('Skip activity'));
   fireEvent.press(view.getByText('Confirm · Skip activity'));
   await view.findByText(/confirmation is still pending/);
@@ -149,4 +151,17 @@ it('resets only the selected rehearsal and requires a new server-issued run', as
     confirm: true,
     request: 'intent',
   });
+});
+
+it('invalidates review on a new dashboard version and does not send stale recovery', async () => {
+  const view = viewFor();
+  fireEvent.press(await view.findByRole('button', { name: 'Manage White Rock Pier' }));
+  fireEvent.press(view.getByText('Skip activity'));
+  read.mockResolvedValue({ ...base, version: base.version + 1 });
+  fireEvent.press(view.getByText('Refresh'));
+  await view.findByText('Progress changed');
+  expect(view.queryByText('Confirm · Skip activity')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.press(view.getByText('Review latest progress'));
+  expect(view.getByRole('button', { name: 'Manage White Rock Pier' })).toBeTruthy();
 });

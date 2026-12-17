@@ -1,7 +1,8 @@
 import React from 'react';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { Tabs } from 'expo-router';
-import { useColorScheme } from 'react-native';
+import { Tabs, router } from 'expo-router';
+import { AccessNotice } from '../../src/features/anniversary/AccessNotice';
+import { Modal, useColorScheme } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/Button';
 import { Colors } from '../../src/constants/theme';
@@ -16,6 +17,7 @@ function TabBarIcon(props: {
 }
 
 export default function TabLayout() {
+  const [showAccess, setShowAccess] = React.useState(false);
   const { entry, failed, refresh } = useAdventureAccess();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
@@ -24,7 +26,23 @@ export default function TabLayout() {
     <AdventureAccess.Provider value={entry}>
       {failed && !entry ? (
         <SafeAreaView edges={['top']} style={{ backgroundColor: colors.surface }}>
-          <Button compact title="Can’t check access · Retry" onPress={refresh} />
+          <Button
+            compact
+            title="Can’t check access · Retry"
+            onPress={() => {
+              setShowAccess(true);
+              refresh();
+            }}
+          />
+          <Modal visible={showAccess} onRequestClose={() => setShowAccess(false)}>
+            <AccessNotice
+              retry={refresh}
+              close={() => {
+                setShowAccess(false);
+                router.navigate('/');
+              }}
+            />
+          </Modal>
         </SafeAreaView>
       ) : null}
       <Tabs
@@ -69,6 +87,7 @@ export default function TabLayout() {
           <Tabs.Screen
             name="anniversary"
             options={{
+              tabBarActiveTintColor: colorScheme === 'dark' ? colors.primaryLight : '#A34430',
               title: entry?.runs.some((r) => r.organizer) ? 'Controls' : 'Anniversary',
               headerShown: false,
               tabBarIcon: ({ color }) => <TabBarIcon name="heart" color={color} />,
