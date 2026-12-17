@@ -1,20 +1,21 @@
 import type { Discovery } from '../../types/adventure';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { encryptedStorage } from '../../lib/secure-storage';
 import { Conflict, Denied } from './api';
+import { rememberScope } from './drafts';
 
 export type Sync = {
   run: Discovery;
   scope: string;
   refresh: (version?: number) => Promise<void>;
   deny: () => void;
+  visible?: boolean;
 };
 
-// Only one unanswered choice and one recovery request can be in flight.
-// Store their exact inputs before sending so a restart can repeat the same call.
+// Store the exact choice, photo edit or recovery request before sending.
 export function usePending<T>(
   sync: Sync,
-  kind: 'answer' | 'recovery',
+  kind: 'answer' | 'recovery' | 'edit',
   send: (value: T) => Promise<{ version: number }>
 ) {
   const key = sync.scope + '.' + kind;
@@ -25,8 +26,10 @@ export function usePending<T>(
   const [receipt, setReceipt] = useState<number>();
   const [error, setError] = useState('');
   const sending = useRef(false);
+  const mounted = useRef(false);
   useEffect(() => {
     let current = true;
+    mounted.current = true;
     setLoading(true);
     void encryptedStorage
       .getItem(key)
@@ -41,11 +44,12 @@ export function usePending<T>(
       });
     return () => {
       current = false;
+      mounted.current = false;
     };
   }, [attempt, key]);
 
-  async function submit(value: T) {
-    if (loading || sending.current) return;
+  async function submit(value: T, onStored?: () => void) {
+    if (!mounted.current || loading || sending.current) return;
     sending.current = true;
     setBusy(true);
     setError('');
@@ -53,10 +57,13 @@ export function usePending<T>(
     let persisted = !!pending;
     try {
       if (!persisted) {
+        rememberScope(sync.scope);
         await encryptedStorage.setItem(key, JSON.stringify(value));
         persisted = true;
         setPending(value);
+        onStored?.();
       }
+      if (!mounted.current) return;
       const result = await send(value);
       setReceipt(result.version);
       await encryptedStorage.removeItem(key);
@@ -71,7 +78,9 @@ export function usePending<T>(
             : e instanceof Conflict
               ? kind === 'recovery'
                 ? 'This request conflicts with an earlier one. Refresh and review recent actions.'
-                : 'A different answer was saved in another session. Check it before discarding this draft.'
+                : kind === 'edit'
+                  ? 'Photo changed in another session. Check the latest copy.'
+                  : 'A different answer was saved in another session. Check it before discarding this draft.'
               : 'Saved on this phone. Server confirmation is still pending.'
         );
         void sync.refresh();
@@ -81,7 +90,8 @@ export function usePending<T>(
       setBusy(false);
     }
   }
-  async function discard() {
+  const discard = useCallback(async () => {
+    if (sending.current) return;
     try {
       await encryptedStorage.removeItem(key);
       setPending(undefined);
@@ -89,7 +99,7 @@ export function usePending<T>(
     } catch {
       setError('Couldn’t clear the draft. Please retry.');
     }
-  }
+  }, [key]);
   return {
     loading,
     pending,

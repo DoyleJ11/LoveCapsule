@@ -18,6 +18,7 @@ export interface WorkerServices {
   ): Promise<void>;
   referenced(path: string, bucket: Bucket): Promise<boolean>;
   remove(path: string, bucket: Bucket): Promise<void>;
+  adventureAbsent(path: string): Promise<boolean>;
   deleteUser(id: string): Promise<void>;
   canNotify(job: Job): Promise<boolean>;
   fetch: typeof fetch;
@@ -53,12 +54,20 @@ export async function handleMaintenance(
           const { path, bucket = "entry-media" } = job.payload;
           if (
             (bucket !== "entry-media" && bucket !== "anniversary-media") ||
+            (job.dedupe_key.startsWith("anniversary-media:") &&
+              bucket !== "anniversary-media") ||
             (bucket === "anniversary-media" &&
               (!/^a\/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path) ||
                 job.dedupe_key !== bucket + ":" + path))
           ) throw new Error("Unknown cleanup target");
           if (!await services.referenced(path, bucket)) {
             await services.remove(path, bucket);
+            if (
+              bucket === "anniversary-media" &&
+              !await services.adventureAbsent(path)
+            ) {
+              throw new Error("Removal unconfirmed");
+            }
           }
           await services.finish(job, "done");
         } else if (job.kind === "account") {

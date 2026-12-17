@@ -33,7 +33,7 @@ type Props = {
 };
 export function Journey({ owner, run, chapterId, startInBook, open, back }: Props) {
   const colors = useColors();
-  const load = useCallback(() => read(run, chapterId), [run, chapterId]);
+  const load = useCallback((signal: AbortSignal) => read(run, chapterId, signal), [run, chapterId]);
   const { status, offline, locked, lastSync, refresh, deny, focused, active } = useProgress(load);
   const chapter = chapterId ? status?.chapters?.[chapterId] : undefined;
   const [choice, setChoice] = useState(startInBook);
@@ -76,7 +76,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     }
   }
   const scope = [run.mode, owner, status?.event, run.run, chapterId].join('.');
-  const sync = { scope, run, refresh, deny };
+  const sync = { scope, run, refresh, deny, visible: focused && active };
   const revealed = chapter?.openedAt && chapter.video ? chapter.reveal : undefined;
   const finale = chapterId === 'dinner';
   const bypass = !!status?.gpsBypass && chapterId !== 'dinner';
@@ -217,7 +217,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                 </Card>
               ) : null}
               {focused && active && revealed ? (
-                <Player key={revealed.id} run={run} id={revealed.id} />
+                <Player key={revealed.id} run={run} id={revealed.id} deny={deny} />
               ) : null}
               {finale && chapter.canOpen && chapter.photos ? (
                 <PhotoCard

@@ -29,6 +29,12 @@ const pier = { chapter: 'white-rock', slot: 'memory' } as const;
 const draft = { request: 'op', replaces: 'prior', version: 3 };
 const bytes = new Uint8Array([255, 216, 255, 217]).buffer;
 const oldUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const link =
+  'https://example.invalid/storage/v1/object/sign/anniversary-media/a/' +
+  '0'.repeat(8) +
+  '-0000-0000-0000-' +
+  '0'.repeat(12) +
+  '?token=fixture';
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -147,6 +153,31 @@ it('does not accept business errors, a mismatched receipt, expiry or a stale rep
   await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
   expect(invoke).toHaveBeenCalledTimes(2);
 });
+it('cancels a pending preparation before sending bytes after a scope change', async () => {
+  const controller = new AbortController();
+  rpc.mockResolvedValueOnce(result({ id: 'pending', status: 'pending' }));
+  const op = upload(preview, pier, draft, bytes, 'digest', controller.signal);
+  controller.abort();
+  await expect(op).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it('distinguishes expired authentication and rejected access from an offline retry', async () => {
+  for (const value of [
+    { error: { context: { status: 401 } } },
+    { error: { context: { status: 403 } } },
+    result({ error: 'Unavailable' }),
+  ]) {
+    invoke.mockResolvedValueOnce(value);
+    await expect(sign(preview, 'clip')).rejects.toBeInstanceOf(Denied);
+  }
+  rpc.mockResolvedValue(result({ id: 'photo', status: 'pending' }));
+  invoke.mockResolvedValueOnce(result({ error: 'Refresh photo status' }));
+  await expect(upload(preview, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Conflict);
+  invoke.mockResolvedValueOnce({ error: { context: { status: 503 } } });
+  await expect(sign(preview, 'clip')).rejects.toThrow('Media unavailable');
+});
+
 it('checks version and exact photo for caption edits and removal', async () => {
   rpc.mockResolvedValue(result({ version: 2 }));
   const photo = {
@@ -170,10 +201,13 @@ it('checks version and exact photo for caption edits and removal', async () => {
   }
 });
 it('renews only from the authorized endpoint and rejects unrelated origins or overlong grants', async () => {
-  const valid = { url: 'https://example.invalid/fixture', expiresIn: 300 };
+  const valid = { url: link, expiresIn: 300 };
   for (const v of [
     { error: 'denied' },
-    { ...valid, url: 'https://elsewhere.invalid/' },
+    { ...valid, url: link.replace('example.invalid', 'elsewhere.invalid') },
+    { ...valid, url: link.replace('anniversary-media', 'entry-media') },
+    { ...valid, url: link.replace('/sign/', '/public/') },
+    { ...valid, url: link.split('?')[0] },
     { ...valid, expiresIn: 301 },
   ]) {
     invoke.mockResolvedValueOnce(result(v));
@@ -182,7 +216,7 @@ it('renews only from the authorized endpoint and rejects unrelated origins or ov
   invoke.mockResolvedValue(result(valid));
   await sign(preview, 'asset');
   await sign(preview, 'asset');
-  expect(invoke).toHaveBeenCalledTimes(5);
+  expect(invoke).toHaveBeenCalledTimes(8);
   expect(invoke).toHaveBeenLastCalledWith(
     'adventure-media?mode=preview&run=run&id=asset',
     expect.objectContaining({ method: 'POST' })
@@ -210,7 +244,7 @@ it('binds player writes, signing and the selected chapter to the discovered live
     visit({ ...live, organizer: true }, undefined, { action: 'begin' })
   ).rejects.toBeInstanceOf(Denied);
   expect(rpc).toHaveBeenCalledTimes(2);
-  invoke.mockResolvedValue(result({ url: 'https://example.invalid/test', expiresIn: 300 }));
+  invoke.mockResolvedValue(result({ url: link, expiresIn: 300 }));
   await sign(live, 'clip');
   expect(invoke).toHaveBeenCalledWith(
     'adventure-media?mode=live&run=second&id=clip',

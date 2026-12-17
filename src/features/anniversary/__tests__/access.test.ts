@@ -46,6 +46,7 @@ it('hides preview immediately on account change, unpair and sign-out, ignoring d
   expect(result.current.entry).toBeNull();
   mockPair = null;
   rerender({});
+  expect((discover as jest.Mock).mock.calls[1][0].aborted).toBe(true);
   await act(async () => resolve(['stale']));
   expect(result.current.entry).toBeNull();
   mockPair = 'new';

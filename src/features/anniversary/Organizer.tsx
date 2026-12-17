@@ -14,6 +14,7 @@ import { Card, Copy, Heading, styles, useColors } from './cards';
 import { ordered, titles } from './stops';
 import { usePending, type Sync } from './usePending';
 import { useProgress } from './useProgress';
+import { clearAdventureDrafts } from './drafts';
 
 const labels: Record<RecoveryAction, string> = {
   location: 'Unlock location',
@@ -65,7 +66,7 @@ function warning(a: Action) {
 type Props = { owner: string; run: Discovery; onReset: () => void };
 export function Organizer({ owner, run, onReset }: Props) {
   const colors = useColors();
-  const load = useCallback(() => dashboard(run), [run]);
+  const load = useCallback((signal: AbortSignal) => dashboard(run, signal), [run]);
   const { status, offline, locked, lastSync, refresh, deny } = useProgress(load);
   const live = run.mode === 'live';
   const identity = (live ? 'LIVE' : 'PREVIEW') + ' · ' + run.run.slice(0, 8);
@@ -144,7 +145,11 @@ function Actions({
   const preview = run.mode === 'preview';
   const draft = usePending<Recovery>(sync, 'recovery', async (intent) => {
     const result = await recover(run, intent);
-    if (result.changes.newPreview) onReset();
+    if (result.changes.newPreview && preview) {
+      const [, user, pair] = sync.scope.split('.');
+      await clearAdventureDrafts(user, pair, run.run);
+      onReset();
+    }
     return result;
   });
   const disabled = draft.loading || draft.busy || !!draft.pending || offline;

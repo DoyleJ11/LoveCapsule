@@ -343,6 +343,100 @@ class Adventure(unittest.TestCase):
             self.assertEqual(ch['activity'],'not_started')
         self.assertEqual(sql('SELECT count(*) FROM checkpoint_reveals'),'0')
 
+    def test_every_clip_and_original_requires_this_players_own_grant(self):
+        visit('begin')
+        visit('begin', run=SECOND, user=B)
+        override('unlock_all', confirm=True)
+        for k in (W, HUNT, GALLERY, ROBSON, DINNER):
+            clip = self.chapters[k]['video']['id']
+            object_for(clip)
+            before = json.dumps(state(k))
+            for secret in [clip, 'concealed', 'sha256', 'object_key']:
+                self.assertNotIn(secret, before)
+            rpc('asset', LIVE, 'live', clip, ok=False)
+            visit('open', k)
+            self.assertEqual(rpc('asset', LIVE, 'live', clip)['mime'], 'video/mp4')
+            for actor in (B, C, fixture.D):
+                rpc('asset', LIVE, 'live', clip, user=actor, ok=False)
+            rpc('asset', SECOND, 'preview', clip, user=B, ok=False)
+            rpc('asset', LIVE, 'preview', clip, user=B, ok=False)
+            rpc('asset', LIVE, 'live', clip, True, ok=False)
+        original = self.chapters[ROBSON]['original']
+        rpc('asset', LIVE, 'live', original, ok=False)
+        override('location', ROBSON)
+        self.assertEqual(rpc('asset', LIVE, 'live', original)['mime'], 'image/jpeg')
+        for actor in (A, B, C):
+            self.assertEqual(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='anniversary-media'", actor), '0')
+            self.assertEqual(sql("SELECT count(*) FROM storage.buckets WHERE id='anniversary-media'", actor), '0')
+            sql("UPDATE storage.objects SET metadata='{}' WHERE bucket_id='anniversary-media'", actor)
+        denied = sql("SET ROLE anon; SELECT count(*) FROM storage.objects WHERE bucket_id='anniversary-media'", ok=False)
+        self.assertIn('permission denied', denied)
+        self.assertEqual(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='anniversary-media' AND metadata ? 'size'"), '5')
+
+    def test_all_photo_slots_preserve_receipts_and_refuse_other_players(self):
+        visit('begin')
+        for k in PINS:
+            override('location', k, confirm=k == DINNER)
+            slots = [p['id'] for p in self.chapters[HUNT]['prompts']] if k == HUNT else ['memory']
+            for slot in slots:
+                args = (LIVE, 'live', uuid.uuid4(), k, slot, 123, SHA)
+                photo = rpc('prepare_photo', *args)['id']
+                object_for(photo)
+                rpc('commit_photo', LIVE, 'live', photo)
+                self.assertEqual(rpc('prepare_photo', *args)['status'], 'current')
+                self.assertEqual(rpc('asset', LIVE, 'live', photo)['mime'], 'image/jpeg')
+                rpc('asset', SECOND, 'preview', photo, user=B, ok=False)
+                rpc('asset', LIVE, 'live', photo, user=C, ok=False)
+            self.assertEqual(sorted(p['slot'] for p in state(k)['photos']), sorted(slots))
+        self.assertEqual(sql("SELECT count(*) FROM adventure_media WHERE kind='photo'"), '9')
+
+    def test_revocation_between_upload_and_commit_and_overlapping_previews(self):
+        other = str(uuid.uuid4())
+        sql(f"INSERT INTO adventure_runs(id,event_id,revision,mode) VALUES('{other}','{EVENT}',1,'preview')")
+        for run in (SECOND, other):
+            visit('begin', run=run, user=B)
+            override('location', W, run=run)
+        asset = prepare(run=SECOND, user=B)['id']
+        object_for(asset)
+        rpc('commit_photo', SECOND, 'preview', asset, user=B)
+        rpc('asset', SECOND, 'preview', asset, user=B)
+        rpc('asset', other, 'preview', asset, user=B, ok=False)
+        rpc('edit_photo', other, 'preview', asset, 0, 'wrong', user=B, ok=False)
+        pending = prepare(run=other, user=B)['id']
+        rpc('asset', other, 'preview', pending, True, user=B)
+        object_for(pending)
+        sql('UPDATE adventure_events SET organizer_enabled=false')
+        rpc('commit_photo', other, 'preview', pending, user=B, ok=False)
+        rpc('asset', other, 'preview', pending, True, user=B, ok=False)
+        rpc('asset', SECOND, 'preview', asset, user=B, ok=False)
+        rpc('edit_photo', SECOND, 'preview', asset, 0, None, True, user=B, ok=False)
+
+    def test_concurrent_replacement_and_edit_have_only_one_winner(self):
+        visit('begin')
+        override('location', W)
+        first = prepare()['id']
+        object_for(first)
+        rpc('commit_photo', LIVE, 'live', first)
+        replacement = prepare(previous=first, version=0)['id']
+        object_for(replacement)
+        def attempt(args):
+            try:
+                rpc(*args)
+                return True
+            except AssertionError as e:
+                self.assertIn('Stale', str(e))
+                return False
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(attempt, [
+                ('edit_photo', LIVE, 'live', first, 0, 'new caption'),
+                ('commit_photo', LIVE, 'live', replacement)]))
+        self.assertEqual(sum(outcomes), 1)
+        rpc('edit_photo', LIVE, 'live', first, 0, None, True, ok=not outcomes[0])
+        saved = [p for p in state()['photos'] if p['status']=='current']
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]['id'], first if outcomes[0] else replacement)
+        self.assertEqual(saved[0]['caption'], 'new caption' if outcomes[0] else '')
+
     def test_preview_reset_isolation_and_replay(self):
         visit('begin')
         live = database_state()
@@ -430,6 +524,36 @@ class Adventure(unittest.TestCase):
           WHERE l.request_id='{req}' AND payload->>'bucket'='anniversary-media'"""),'7')
         self.assertEqual(sql(f"SELECT count(*) FROM maintenance_jobs WHERE payload->>'path'='{path}'"),'2')
         self.assertEqual(sql(f"SELECT adventure_referenced('{path}')"),'f')
+
+    def test_cleanup_waits_for_uploads_and_ignores_foreign_keys(self):
+        visit('begin')
+        override('location', W)
+        pending = prepare()['id']
+        object_for(pending)
+        path = rpc('asset', LIVE, 'live', pending, True)['path']
+        rpc('edit_photo', LIVE, 'live', pending, 0, None, True)
+        self.assertEqual(sql("""SET ROLE service_role;
+          SELECT count(*) FROM claim_maintenance() WHERE payload->>'bucket'='anniversary-media'"""), '0')
+        self.assertEqual(sql(f"""SELECT next_at>now()+interval '5 minutes' FROM maintenance_jobs
+          WHERE dedupe_key='anniversary-media:{path}'"""), 't')
+        old, fresh = ['a/' + str(uuid.uuid4()) for _ in range(2)]
+        sql(f"""INSERT INTO storage.objects(bucket_id,name,created_at) VALUES
+          ('anniversary-media','{old}',now()-interval '25 hours'),
+          ('anniversary-media','{fresh}',now()),('entry-media','{old}',now()-interval '25 hours'),
+          ('anniversary-media','foreign',now()-interval '25 hours');
+          SET ROLE service_role; SELECT adventure_sweep(); SELECT adventure_sweep()""")
+        self.assertEqual(sql("SELECT count(*) FROM maintenance_jobs"), '2')
+        self.assertEqual(sql(f"SELECT count(*) FROM maintenance_jobs WHERE dedupe_key='anniversary-media:{old}'"), '1')
+        sql(f"SELECT adventure_object_absent('{old}')", B, ok=False)
+        self.assertEqual(sql(f"SET ROLE service_role; SELECT adventure_object_absent('{old}')"), 'f')
+        # Simulate Storage deleting the row, then an interrupted, late upload.
+        sql(f"""DELETE FROM storage.objects WHERE bucket_id='anniversary-media' AND name='{old}';
+          UPDATE maintenance_jobs SET state='done' WHERE dedupe_key='anniversary-media:{old}'""")
+        self.assertEqual(sql(f"SET ROLE service_role; SELECT adventure_object_absent('{old}')"), 't')
+        sql(f"""INSERT INTO storage.objects(bucket_id,name,created_at)
+          VALUES('anniversary-media','{old}',now()-interval '25 hours');
+          SET ROLE service_role; SELECT adventure_sweep()""")
+        self.assertEqual(sql(f"SELECT state FROM maintenance_jobs WHERE dedupe_key='anniversary-media:{old}'"), 'pending')
 
     def test_direct_delete_and_expired_intent(self):
         visit('begin')

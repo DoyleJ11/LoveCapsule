@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.93.3";
-import { handleMedia } from "./handler.ts";
+import { duplicate, handleMedia } from "./handler.ts";
 const url = Deno.env.get("SUPABASE_URL")!;
 const auth = { persistSession: false, autoRefreshToken: false };
 const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -38,18 +38,21 @@ Deno.serve((req) =>
         upsert: false,
         cacheControl: "0",
       });
-      // A lost upload response may leave the exact verified immutable object.
-      // No caller can write it directly. Commit rechecks membership, size and MIME.
-      if (
-        error && !("statusCode" in error && String(error.statusCode) === "409")
-      ) throw error;
+      if (!error) return;
+      if (!duplicate(error)) throw error;
+      const prior = await bucket.download(path);
+      if (prior.error || !prior.data || prior.data.size !== bytes.length) {
+        throw new Error("Cannot verify duplicate");
+      }
+      return new Uint8Array(await prior.data.arrayBuffer());
     },
     commit: async (token, i) => {
       const { data, error } = await caller(token).rpc(
         "adventure_commit_photo",
         { p_run: i.run, p_mode: i.mode, p_id: i.id },
       );
-      if (error && ["42501", "40001", "P0001"].includes(error.code)) {
+      if (error?.code === "42501") return { error: "Unavailable" };
+      if (error && ["40001", "P0001"].includes(error.code)) {
         return { error: "Refresh photo status" };
       }
       if (error || !data) throw new Error("Commit failed");

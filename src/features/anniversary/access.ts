@@ -23,19 +23,20 @@ export function useAdventureAccess() {
   const owner = user && couple ? user.id + '.' + couple.id : null;
   const [access, setAccess] = useState<Access | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const ticket = useRef(0);
-  const reading = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  const currentOwner = useRef<string | null>(null);
   const invalidate = useCallback(() => {
-    ticket.current++;
-    reading.current = false;
+    request.current?.abort();
+    request.current = null;
   }, []);
   const refresh = useCallback(async () => {
-    if (!owner) return;
-    const request = ++ticket.current;
-    reading.current = true;
+    if (!owner || currentOwner.current !== owner) return;
+    invalidate();
+    const controller = new AbortController();
+    request.current = controller;
     try {
-      const runs = await discover();
-      if (request !== ticket.current) return;
+      const runs = await discover(controller.signal);
+      if (controller.signal.aborted) return;
       setFailure(null);
       setAccess((prev) => {
         if (!runs.length) return null;
@@ -54,25 +55,27 @@ export function useAdventureAccess() {
         return { owner, runs, refresh };
       });
     } catch (error) {
-      if (request !== ticket.current) return;
+      if (controller.signal.aborted) return;
       if (error instanceof Denied) setAccess(null);
       setFailure(owner);
     } finally {
-      if (request === ticket.current) reading.current = false;
+      if (controller === request.current) request.current = null;
     }
-  }, [owner]);
+  }, [owner, invalidate]);
   useEffect(() => {
     setAccess(null);
     setFailure(null);
     if (!owner) return;
+    currentOwner.current = owner;
     void refresh();
     const resume = AppState.addEventListener('change', (s) => {
       if (s === 'active') void refresh();
     });
     const timer = setInterval(() => {
-      if (AppState.currentState === 'active' && !reading.current) void refresh();
+      if (AppState.currentState === 'active' && !request.current) void refresh();
     }, 5000);
     return () => {
+      currentOwner.current = null;
       invalidate();
       resume.remove();
       clearInterval(timer);

@@ -7,6 +7,12 @@ import { encryptedStorage } from '../../../lib/secure-storage';
 jest.mock('@expo/vector-icons/FontAwesome', () => 'Icon');
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'intent' }));
+jest.mock('expo-file-system', () => ({
+  Directory: class {
+    create() {}
+  },
+  Paths: { document: 'private' },
+}));
 jest.mock('../api', () => ({
   ...jest.requireActual('../api'),
   dashboard: jest.fn(),

@@ -35,8 +35,9 @@ function checked<T>({ data, error }: { data: T | null; error: { code?: string } 
 function target({ run, mode }: Discovery) {
   return { p_run: run, p_mode: mode };
 }
-export async function discover() {
-  const runs = checked(await supabase.rpc('adventure_list', {}));
+export async function discover(signal?: AbortSignal) {
+  const request = supabase.rpc('adventure_list', {});
+  const runs = checked(await (signal ? request.abortSignal(signal) : request));
   return runs.filter(
     (r) =>
       r.run &&
@@ -47,17 +48,17 @@ export async function discover() {
 function matches(a: Discovery, b: Discovery) {
   return a.mode === b.mode && a.run === b.run && a.organizer === b.organizer;
 }
-export async function read(run: Discovery, chapter?: AdventureChapter) {
-  const status = checked(
-    await supabase.rpc('adventure_status', { ...target(run), p_chapter: chapter })
-  );
+export async function read(run: Discovery, chapter?: AdventureChapter, signal?: AbortSignal) {
+  const request = supabase.rpc('adventure_status', { ...target(run), p_chapter: chapter });
+  const status = checked(await (signal ? request.abortSignal(signal) : request));
   if (!status.available || !matches(status, run) || (run.mode === 'live' && run.organizer))
     throw new Denied();
   return status;
 }
-export async function dashboard(run: Discovery) {
+export async function dashboard(run: Discovery, signal?: AbortSignal) {
   if (!run.organizer) throw new Denied();
-  const data = checked(await supabase.rpc('adventure_dashboard', target(run)));
+  const request = supabase.rpc('adventure_dashboard', target(run));
+  const data = checked(await (signal ? request.abortSignal(signal) : request));
   if (!matches(data, run)) throw new Denied();
   return data;
 }
@@ -147,20 +148,44 @@ function endpoint(run: Discovery, id: string) {
     encodeURIComponent(id)
   );
 }
-export async function sign(run: Discovery, id: string) {
+function checkMediaAccess(error: unknown, message?: string) {
+  const status = (error as { context?: { status?: number } } | null)?.context?.status;
+  if (status === 401 || status === 403 || message === 'Unavailable') throw new Denied();
+  if (message === 'Refresh photo status') throw new Conflict();
+}
+function privateLink(value: string) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      url.origin === new URL(process.env.EXPO_PUBLIC_SUPABASE_URL!).origin &&
+      /^\/storage\/v1\/object\/sign\/anniversary-media\/a\/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(
+        url.pathname
+      ) &&
+      !!url.searchParams.get('token')
+    );
+  } catch {
+    return false;
+  }
+}
+export async function sign(run: Discovery, id: string, signal?: AbortSignal) {
   const { data, error } = await supabase.functions.invoke<{
     url: string;
     expiresIn: number;
     error?: string;
-  }>(endpoint(run, id), { method: 'POST', timeout: 15000 });
+  }>(endpoint(run, id), { method: 'POST', timeout: 15000, signal });
+  checkMediaAccess(error, data?.error);
   if (
+    signal?.aborted ||
     error ||
     !data ||
     data.error ||
     !data.url ||
+    !Number.isInteger(data.expiresIn) ||
     !(data.expiresIn > 0 && data.expiresIn <= 300) ||
-    new URL(data.url).protocol !== 'https:' ||
-    new URL(data.url).origin !== new URL(process.env.EXPO_PUBLIC_SUPABASE_URL!).origin
+    !privateLink(data.url)
   )
     throw new Error('Media unavailable');
   return data.url;
@@ -171,7 +196,8 @@ export async function upload(
   photo: PhotoTarget,
   draft: Draft,
   bytes: ArrayBuffer,
-  sha256: string
+  sha256: string,
+  signal?: AbortSignal
 ) {
   const intent = checked(
     await supabase.rpc('adventure_prepare_photo', {
@@ -186,6 +212,7 @@ export async function upload(
     })
   );
   // The previous PUT can have committed even when its response never arrived.
+  if (signal?.aborted) throw new Error('Closed session');
   if (intent.status === 'current') return intent;
   if (intent.status !== 'pending') throw new Conflict();
   const { data, error } = await supabase.functions.invoke<{
@@ -198,7 +225,9 @@ export async function upload(
     headers: { 'Content-Type': 'image/jpeg' },
     body: bytes,
     timeout: 45000,
+    signal,
   });
+  checkMediaAccess(error, data?.error);
   if (
     error ||
     !data ||
@@ -211,7 +240,11 @@ export async function upload(
   return data;
 }
 
-export async function editPhoto(run: Discovery, photo: AdventurePhoto, caption: string | null) {
+export async function editPhoto(
+  run: Discovery,
+  photo: Pick<AdventurePhoto, 'id' | 'version'>,
+  caption: string | null
+) {
   return checked(
     await supabase.rpc('adventure_edit_photo', {
       ...target(run),

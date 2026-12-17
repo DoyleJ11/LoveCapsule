@@ -825,6 +825,7 @@ export type Database = {
         Returns: Database['public']['Tables']['adventure_runs']['Row'];
       };
       adventure_now: { Args: Record<string, never>; Returns: string };
+      adventure_object_absent: { Args: { p_path: string | null }; Returns: boolean };
       adventure_object_exists: {
         Args: { p_media: Database['public']['Tables']['adventure_media']['Row'] | null };
         Returns: boolean;

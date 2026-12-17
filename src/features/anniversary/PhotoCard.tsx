@@ -1,30 +1,36 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Image, TextInput, View } from 'react-native';
 import { Button } from '../../components/Button';
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
 import { Conflict, Denied, editPhoto, sign } from './api';
 import { Card, Copy, Heading, styles, useColors } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
-import type { Sync } from './usePending';
+import { usePending, type Sync } from './usePending';
 
-export function PrivatePhoto({ sync, id, label }: { sync: Sync; id: string; label: string }) {
+type PhotoProps = { sync: Sync; id: string; label: string };
+export function PrivatePhoto(props: PhotoProps) {
+  if (props.sync.visible === false) return null;
+  return <AuthorizedPhoto key={props.sync.scope + '.' + props.id} {...props} />;
+}
+
+function AuthorizedPhoto({ sync, id, label }: PhotoProps) {
   const [uri, setUri] = useState<string>();
   const [attempt, retry] = useState(0);
   const [failed, setFailed] = useState(false);
-  const { run } = sync;
-  useEffect(() => {
-    let active = true;
-    void sign(run, id)
+  const { run, deny } = sync;
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    void sign(run, id, controller.signal)
       .then((url) => {
-        if (active) setUri(url);
+        if (!controller.signal.aborted) setUri(url);
       })
-      .catch(() => {
-        if (active) setFailed(true);
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof Denied) deny();
+        else setFailed(true);
       });
-    return () => {
-      active = false;
-    };
-  }, [run, id, attempt]);
+    return () => controller.abort();
+  }, [run, id, attempt, deny]);
 
   return (
     <>
@@ -52,41 +58,30 @@ export function PrivatePhoto({ sync, id, label }: { sync: Sync; id: string; labe
   );
 }
 
+type PhotoEdit = Pick<AdventurePhoto, 'id' | 'version'> & { caption: string | null };
+
 function KeptPhoto({
   sync,
   photo,
   disabled,
   label,
+  submit,
 }: {
   sync: Sync;
   photo: AdventurePhoto;
   disabled: boolean;
   label?: string;
+  submit: (edit: PhotoEdit, stored: () => void) => Promise<void>;
 }) {
   const colors = useColors();
-  const [caption, setCaption] = useState(photo.caption);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const { run } = sync;
-  async function edit(value: string | null) {
-    setSaving(true);
-    setError('');
-    try {
-      const result = await editPhoto(run, photo, value);
-      await sync.refresh(result.version);
-    } catch (e) {
-      if (e instanceof Denied) sync.deny();
-      else {
-        setError(
-          e instanceof Conflict
-            ? 'Photo changed in another session. Check the latest copy.'
-            : 'Change unconfirmed. Refresh or retry.'
-        );
-        void sync.refresh();
-      }
-    } finally {
-      setSaving(false);
-    }
+  const [input, setInput] = useState<{ text: string; version: number }>();
+  const caption = input?.text ?? photo.caption;
+  const stale = !!input && input.version !== photo.version;
+  function edit(value: string | null) {
+    if (disabled || stale) return;
+    void submit({ id: photo.id, version: photo.version, caption: value }, () =>
+      setInput(undefined)
+    );
   }
   return (
     <View style={styles.group}>
@@ -94,27 +89,30 @@ function KeptPhoto({
       <Copy muted>Saved in your scrapbook</Copy>
       <TextInput
         value={caption}
-        onChangeText={setCaption}
+        onChangeText={(text) =>
+          setInput(
+            text === photo.caption ? undefined : { text, version: input?.version ?? photo.version }
+          )
+        }
         maxLength={500}
         multiline
-        editable={!saving && !disabled}
+        editable={!disabled && !stale}
         accessibilityLabel="Photo caption"
         placeholder="Add a caption"
         placeholderTextColor={colors.textMuted}
         style={[styles.input, { color: colors.text, borderColor: colors.border }]}
       />
-      {error ? <Copy>{error}</Copy> : null}
-      {caption !== photo.caption ? (
-        <Button
-          title="Save caption"
-          disabled={disabled}
-          loading={saving}
-          onPress={() => edit(caption)}
-        />
+      {stale ? (
+        <>
+          <Copy>Caption changed elsewhere. Latest caption: {photo.caption || 'None'}</Copy>
+          <Button title="Use latest caption" onPress={() => setInput(undefined)} />
+        </>
+      ) : caption !== photo.caption ? (
+        <Button title="Save caption" disabled={disabled} onPress={() => edit(caption)} />
       ) : null}
       <Button
         title="Remove photo"
-        disabled={saving || disabled}
+        disabled={disabled || stale}
         onPress={() =>
           Alert.alert('Remove this photo?', 'Only the scrapbook copy will be removed.', [
             { text: 'Cancel', style: 'cancel' },
@@ -151,8 +149,33 @@ export function PhotoCard({
   const [conflict, setConflict] = useState(false);
   const [attempt, reload] = useState(0);
   const sending = useRef(false);
+  const session = useRef<AbortController | null>(null);
   // Keep White Rock's existing on-device path across upgrades.
   const scope = target.slot === 'memory' ? sync.scope : sync.scope + '.' + target.slot;
+  const change = usePending<PhotoEdit>({ ...sync, scope }, 'edit', (edit) =>
+    editPhoto(sync.run, edit, edit.caption)
+  );
+  const edit = change.pending;
+  const matches = edit && current?.id === edit.id && current.version === edit.version;
+  // A lost response or force quit can leave an edit whose effect is already
+  // visible. Never apply it to a replacement or rebase it to a newer version.
+  const confirmed =
+    edit &&
+    (edit.caption === null
+      ? !current
+      : current?.id === edit.id &&
+        current.version > edit.version &&
+        current.caption === edit.caption);
+  const { busy: changing, discard: clearChange } = change;
+  useEffect(() => {
+    if (confirmed && !changing) void clearChange();
+  }, [confirmed, changing, clearChange]);
+  const editing = change.busy || change.loading || !!edit;
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    session.current = controller;
+    return () => controller.abort();
+  }, [scope]);
   useEffect(() => {
     try {
       setDraft(restore(scope));
@@ -177,7 +200,8 @@ export function PhotoCard({
   }, [busy, received, draft]);
 
   async function save(source: 'camera' | 'library' | 'retry' | 'replace') {
-    if (sending.current) return;
+    const signal = session.current?.signal;
+    if (sending.current || !signal || signal.aborted || editing) return;
     sending.current = true;
     setBusy(true);
     setError('');
@@ -185,13 +209,16 @@ export function PhotoCard({
     try {
       if (source === 'camera' || source === 'library')
         local = await capture(scope, source === 'camera', current);
-      else if (source === 'replace' && local) local = stage(scope, local.file, current);
-      if (!local) return;
+      else if (source === 'replace' && local)
+        local = stage(scope, local.file, current, local.source);
+      if (!local || signal.aborted) return;
       setDraft(local);
       setConflict(false);
-      const result = await sendPhoto(sync.run, target, local);
+      const result = await sendPhoto(sync.run, target, local, signal, setDraft);
+      if (signal.aborted) return;
       await sync.refresh(result.version);
     } catch (e) {
+      if (signal.aborted) return;
       if (e instanceof Denied) sync.deny();
       else {
         setConflict(e instanceof Conflict);
@@ -209,6 +236,7 @@ export function PhotoCard({
   }
 
   function discard() {
+    if (session.current?.signal.aborted || sending.current) return;
     try {
       draft?.file.delete();
       setDraft(undefined);
@@ -228,14 +256,41 @@ export function PhotoCard({
       <Heading>{title}</Heading>
       {current ? (
         <KeptPhoto
-          key={current.id + ':' + current.version}
+          key={current.id}
           sync={sync}
           photo={current}
+          submit={change.submit}
           label={paired ? undefined : title}
-          disabled={busy || !!draft}
+          disabled={busy || !!draft || editing}
         />
       ) : null}
       {error ? <Copy>{error}</Copy> : null}
+      {change.error ? <Copy>{change.error}</Copy> : null}
+      {confirmed && change.error ? (
+        <Button title="Clear confirmed change" onPress={clearChange} />
+      ) : null}
+      {change.loading && change.error ? (
+        <Button title="Retry local change" onPress={change.retry} />
+      ) : null}
+      {edit && !confirmed ? (
+        <>
+          <Copy>
+            {edit.caption === null
+              ? 'Removal requested on this phone.'
+              : 'Caption on this phone: ' + (edit.caption || 'None')}
+          </Copy>
+          {matches ? (
+            <Button
+              title="Retry photo change"
+              loading={change.busy}
+              onPress={() => change.submit(edit)}
+            />
+          ) : (
+            <Copy>The scrapbook has changed. Check the latest photo before continuing.</Copy>
+          )}
+          <Button title="Keep latest photo" disabled={change.busy} onPress={change.discard} />
+        </>
+      ) : null}
       {pending ? (
         <Copy muted>An upload is still unconfirmed. The draft may be on another phone.</Copy>
       ) : null}
@@ -244,12 +299,14 @@ export function PhotoCard({
       ) : null}
       {draft && !received ? (
         <View style={styles.group}>
-          <Image
-            source={{ uri: draft.file.uri }}
-            style={styles.photo}
-            resizeMode="contain"
-            accessibilityLabel="Local photo draft"
-          />
+          {sync.visible !== false ? (
+            <Image
+              source={{ uri: draft.file.uri }}
+              style={styles.photo}
+              resizeMode="contain"
+              accessibilityLabel="Local photo draft"
+            />
+          ) : null}
           <Copy>Saved on this phone · Waiting to sync</Copy>
           {stale ? (
             <Button
@@ -290,13 +347,13 @@ export function PhotoCard({
           <Button
             icon="camera"
             title={current ? 'Retake photo' : paired ? 'Take our new photo' : 'Take photo'}
-            disabled={busy}
+            disabled={busy || editing}
             onPress={() => save('camera')}
           />
           <Button
             icon="image"
             title={current ? 'Choose replacement' : 'Choose photo'}
-            disabled={busy}
+            disabled={busy || editing}
             onPress={() => save('library')}
           />
         </View>

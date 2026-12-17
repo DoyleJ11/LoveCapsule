@@ -61,6 +61,21 @@ Deno.serve((req) =>
     remove: async (path, bucket) => {
       await checked(admin.storage.from(bucket).remove([path]));
     },
+    adventureAbsent: async (path) => {
+      if (
+        await checked(
+          admin.rpc("adventure_object_absent", { p_path: path }),
+        ) !== true
+      ) return false;
+      // Match an ordinary authorized read. A cache-busting URL alone can
+      // miss a stale private response. Never buffer a whole clip to check.
+      const { data, error } = await admin.storage.from("anniversary-media")
+        .download(path).asStream();
+      if (data) await data.cancel();
+      return !data && !!error && (error.statusCode === "NoSuchKey" ||
+        (["400", "404"].includes(String(error.statusCode)) &&
+          /^object not found$/i.test(error.message)));
+    },
     deleteUser: async (id) => {
       const { error } = await admin.auth.admin.deleteUser(id);
       if (error && error.code !== "user_not_found") throw error;

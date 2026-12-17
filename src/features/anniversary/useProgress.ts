@@ -6,47 +6,49 @@ import { Denied } from './api';
 type Snapshot = { version: number; now: string; nextBoundary: string | null };
 
 // Each screen is keyed to the discovered owner, mode, run and selected chapter.
-export function useProgress<T extends Snapshot>(load: () => Promise<T>) {
+export function useProgress<T extends Snapshot>(load: (signal: AbortSignal) => Promise<T>) {
   const focused = useIsFocused();
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [status, setStatus] = useState<T>();
   const [offline, setOffline] = useState(false);
   const [locked, setLocked] = useState(false);
   const [lastSync, setLastSync] = useState<Date>();
-  const ticket = useRef(0);
+  const request = useRef<AbortController | null>(null);
   const polling = useRef(false);
   const invalidate = useCallback(() => {
-    ticket.current++;
+    request.current?.abort();
   }, []);
   const minimum = useRef(-1);
   const mounted = useRef(false);
   const deny = useCallback(() => {
-    ticket.current++;
+    invalidate();
     setStatus(undefined);
     setLastSync(undefined);
     setOffline(false);
     setLocked(true);
-  }, []);
+  }, [invalidate]);
   const refresh = useCallback(
     async (version = 0) => {
       if (!mounted.current) return;
       minimum.current = Math.max(minimum.current, version);
-      const request = ++ticket.current;
+      invalidate();
+      const controller = new AbortController();
+      request.current = controller;
       try {
-        const next = await load();
-        if (request !== ticket.current || next.version < minimum.current) return;
+        const next = await load(controller.signal);
+        if (controller.signal.aborted || next.version < minimum.current) return;
         minimum.current = next.version;
         setStatus(next);
         setLocked(false);
         setOffline(false);
         setLastSync(new Date());
       } catch (error) {
-        if (request !== ticket.current) return;
+        if (controller.signal.aborted) return;
         if (error instanceof Denied) deny();
         else setOffline(true);
       }
     },
-    [load, deny]
+    [load, deny, invalidate]
   );
   useEffect(() => {
     mounted.current = true;

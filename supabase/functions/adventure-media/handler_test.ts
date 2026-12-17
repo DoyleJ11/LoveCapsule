@@ -1,4 +1,4 @@
-import { handleMedia, type Services } from "./handler.ts";
+import { duplicate, handleMedia, type Services } from "./handler.ts";
 const id = "12345678-abcd-4000-9000-123456789abc";
 const photo = new Uint8Array([255, 216, 255, 123, 255, 217]);
 const digest = await crypto.subtle.digest("SHA-256", photo);
@@ -64,7 +64,7 @@ Deno.test("valid user gets only a bounded authorized URL and must reauthorize", 
   );
   services.authorize = async () => null;
   assert((await (await handleMedia(request(), services)).json()).error);
-  assert(calls.join() === "read,sign");
+  assert(calls.join() === "read,sign,read");
 });
 Deno.test("reject mismatched bytes and oversized stream before any privileged upload", async () => {
   const { calls, services } = fixture();
@@ -92,4 +92,32 @@ Deno.test("authorization and storage errors never expose upstream messages or su
     const result = await handleMedia(req, services);
     assert(result.status === 503 && !(await result.text()).includes("private"));
   }
+});
+
+Deno.test("rechecks a revoked run after signing or reading the upload body", async () => {
+  for (const req of [request(), request(photo)]) {
+    const { calls, services } = fixture();
+    let reads = 0;
+    services.authorize = async () => ++reads === 1 ? asset : null;
+    const result = await (await handleMedia(req, services)).json();
+    assert(result.error && !result.url && !result.id);
+    assert(!calls.includes("upload") && !calls.includes("commit"));
+  }
+});
+
+Deno.test("lost upload reply accepts only a matching immutable duplicate", async () => {
+  const { calls, services } = fixture();
+  services.upload = async () => new Uint8Array([255, 216, 255, 124, 255, 217]);
+  assert((await handleMedia(request(photo), services)).status === 503);
+  assert(!calls.includes("commit"));
+  services.upload = async () => photo.slice();
+  assert(
+    (await (await handleMedia(request(photo), services)).json()).id === id,
+  );
+  assert(
+    duplicate({ statusCode: "400", message: "The resource already exists" }),
+  );
+  assert(duplicate({ statusCode: "409", message: "Asset already exists" }));
+  assert(duplicate({ statusCode: "KeyAlreadyExists", message: "" }));
+  assert(!duplicate({ statusCode: "400", message: "Bad request" }));
 });

@@ -9,12 +9,24 @@ export interface Services {
   authenticate(token: string): Promise<boolean>;
   authorize(token: string, intent: Intent): Promise<Asset | null>;
   sign(path: string, seconds: number): Promise<string>;
-  upload(path: string, data: Uint8Array): Promise<void>;
+  // On a duplicate return the stored bytes to verify before committing.
+  upload(path: string, data: Uint8Array): Promise<void | Uint8Array>;
   commit(token: string, intent: Intent): Promise<unknown>;
 }
 
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const ttl = 300;
+
+export function duplicate(error: { statusCode?: string; message: string }) {
+  return [
+    "KeyAlreadyExists",
+    "ResourceAlreadyExists",
+    "Duplicate",
+    "already_exists",
+  ].includes(String(error.statusCode)) ||
+    (["400", "409"].includes(String(error.statusCode)) &&
+      /^(the resource|asset) already exists$/i.test(error.message));
+}
 
 async function readPhoto(request: Request, asset: Asset) {
   if (
@@ -84,11 +96,25 @@ export async function handleMedia(request: Request, services: Services) {
     }
     if (!intent.upload) {
       const url = await services.sign(asset.path, ttl);
+      // A user can lose access while Storage is handling the request.
+      if ((await services.authorize(token, intent))?.path !== asset.path) {
+        return reply({ error: "Unavailable" });
+      }
       return reply({ url, expiresIn: ttl });
     }
     const data = await readPhoto(request, asset);
     if (!data) return reply({ error: "Invalid photo" });
-    await services.upload(asset.path, data);
+    if ((await services.authorize(token, intent))?.path !== asset.path) {
+      return reply({ error: "Unavailable" });
+    }
+    const existing = await services.upload(asset.path, data);
+    if (
+      existing &&
+      (existing.length !== data.length ||
+        existing.some((b, i) => b !== data[i]))
+    ) {
+      throw new Error("Unconfirmed upload");
+    }
     return reply(await services.commit(token, intent));
   } catch {
     return reply({ error: "Please retry" }, 503);
