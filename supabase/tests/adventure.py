@@ -38,6 +38,23 @@ def rpc(name, *args, user=A, ok=True):
     return json.loads(result) if ok else result
 
 
+def expect_conflict(action, *args, user=A):
+    # The existing client recognizes a JSON code of 40001. Raising it as
+    # the SQLSTATE instead makes a stale request look safe to retry.
+    call = 'public.adventure_' + action + '(' + ','.join(map(literal, args)) + ')'
+    sql(f"""DO $$ DECLARE body text; meta text;
+        BEGIN
+          PERFORM {call};
+          RAISE EXCEPTION 'Expected a conflict';
+        EXCEPTION WHEN SQLSTATE 'PGRST' THEN
+          GET STACKED DIAGNOSTICS body=MESSAGE_TEXT, meta=PG_EXCEPTION_DETAIL;
+          IF body::jsonb->'code' IS DISTINCT FROM '"40001"'::jsonb
+             OR meta::jsonb->'status' IS DISTINCT FROM '409'::jsonb
+             OR meta::jsonb->'headers' IS DISTINCT FROM '{{}}'::jsonb
+          THEN RAISE EXCEPTION 'Wrong conflict response'; END IF;
+        END $$""", user)
+
+
 def mode(run):
     return 'live' if run == LIVE else 'preview'
 
@@ -247,7 +264,7 @@ class Adventure(unittest.TestCase):
         visit('answer', W, '0','y')
         self.assertEqual(state()['questions'][0]['explanation'], 'reason')
         self.assertNotIn('correct',state()['questions'][1])
-        visit('answer', W, '0','x',ok=False)
+        expect_conflict('visit', LIVE, 'live', 'answer', W, '0', 'x')
         visit('done', W, ok=False)
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             jobs = [pool.submit(visit,'answer',W,k,'y') for k in ['1','2']]
@@ -325,7 +342,7 @@ class Adventure(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             results = list(pool.map(lambda _: override('unlock_all',confirm=True,request=req), range(3)))
         self.assertEqual(results[0],results[2])
-        override('disable_gps',request=req,ok=False)
+        expect_conflict('override', LIVE, 'live', req, 'disable_gps', 'recovery', user=B)
         self.assertEqual(sql(f"SELECT count(*) FROM adventure_overrides WHERE request_id='{req}'"), '1')
         self.assertEqual(state()['responses'],{'0':'y'})
         self.assertEqual(state()['photos'][0]['id'],pending['id'])
@@ -914,3 +931,27 @@ class Adventure(unittest.TestCase):
         visit('answer',GALLERY,'visit','manual')
         self.assertTrue(state(GALLERY)['canOpen'])
         self.assertTrue(state(DINNER)['canOpen'])
+
+    def test_photo_conflicts_emit_non_retryable_postgrest_errors(self):
+        visit('begin')
+        override('location', W)
+        request = uuid.uuid4()
+        first = prepare(request)['id']
+        object_for(first)
+        rpc('commit_photo', LIVE, 'live', first)
+        pending = prepare(previous=first, version=0)['id']
+        object_for(pending)
+        saved = rpc('edit_photo', LIVE, 'live', first, 0, 'kept')
+
+        expect_conflict('edit_photo', LIVE, 'live', first, 0, 'stale')
+        expect_conflict('edit_photo', LIVE, 'live', first, 0, None, True)
+        expect_conflict('commit_photo', LIVE, 'live', pending)
+        expect_conflict('prepare_photo', LIVE, 'live', request, W, 'memory', 124, SHA, None, None)
+        expect_conflict('prepare_photo', LIVE, 'live', uuid.uuid4(), W, 'memory', 123, SHA, first, 0)
+        current = sql(f"SELECT caption FROM adventure_media WHERE id='{first}' AND status='current'")
+        self.assertEqual(current, 'kept')
+        self.assertEqual(rpc('edit_photo', LIVE, 'live', first, 0, 'kept'), saved)
+        self.assertEqual(prepare(request)['status'], 'current')
+        rpc('edit_photo', LIVE, 'live', first, 1, 'refreshed')
+        photos = {p['id']: p for p in state()['photos']}
+        self.assertEqual(photos[first]['caption'], 'refreshed')
