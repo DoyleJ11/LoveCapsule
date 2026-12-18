@@ -157,6 +157,9 @@ class Adventure(unittest.TestCase):
                 suffix = ' DEFAULT VALUES' if query == 'INSERT INTO' else ''
                 sql(f"{query} adventure_{table}{suffix}", A, ok=False)
             self.assertEqual(sql(f"SELECT relrowsecurity FROM pg_class WHERE oid='adventure_{table}'::regclass"), 't')
+            for role in ('anon', 'authenticated'):
+                self.assertEqual(sql(f"""SELECT has_table_privilege('{role}', 'public.adventure_{table}',
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"""), 'f')
         self.assertEqual(sql("""SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace
           AND starts_with(proname,'adventure_') AND (has_function_privilege('anon',oid,'execute')
           OR NOT coalesce(proconfig @> ARRAY['search_path=pg_catalog'],false)
@@ -326,6 +329,46 @@ class Adventure(unittest.TestCase):
             self.assertEqual(state(k)['completion']['source'],'participant')
         rpc('asset',LIVE,'live',asset)
         self.assertIsNone(state()['completion'])
+
+    def test_manual_completion_and_reveal_preserve_an_unfinished_quiz(self):
+        visit('begin')
+        visit('arrive', W, sample=sample())
+        visit('answer', W, '0', 'y')
+        override('complete', W)
+        self.assertFalse(state()['canOpen'])
+        override('reveal', W)
+        visit('open', W)
+        before = state()
+        self.assertEqual(before['completion']['source'], 'manual')
+        self.assertFalse(before['canDone'])
+        self.assertEqual(before['activity'], 'in_progress')
+        self.assertEqual(before['responses'], {'0': 'y'})
+        clock('2027-01-10T18:15:00Z')
+        for key in ('1', '2'):
+            visit('answer', W, key, 'y')
+        after = state()
+        self.assertEqual(after['activity'], 'completed')
+        self.assertEqual(after['responses'], {'0': 'y', '1': 'y', '2': 'y'})
+        for field in ('completion', 'location', 'openedAt', 'video'):
+            self.assertEqual(after[field], before[field])
+
+    def test_no_stops_no_gps_and_no_implicit_dinner_arrival(self):
+        visit('begin')
+        override('disable_gps')
+        clock('2026-12-21T03:14:59Z')
+        before = database_state()
+        for invalid in (None, {'bypass': True}, {'source': 'manual'}, sample(RELEASE)):
+            visit('arrive', DINNER, sample=invalid, ok=False)
+        override('finale', DINNER, True, user=A, ok=False)
+        visit('open', DINNER, ok=False)
+        self.assertEqual(database_state(), before)
+        clock(DUE)
+        visit('open', DINNER)
+        dinner = state(DINNER)
+        self.assertIsNone(dinner['location'])
+        self.assertEqual(dinner['video']['source'], 'time')
+        self.assertTrue(status()['scrapbook'])
+        self.assertEqual(list(json.loads(database_state())['state']), [DINNER])
 
     def test_recovery_axes_and_retry_receipts(self):
         visit('begin')

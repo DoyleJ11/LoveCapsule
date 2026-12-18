@@ -234,7 +234,11 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
       : null;
   const showChapter = !gift && !videoPage && !letter;
   const sender = revealed?.sender ? 'From ' + revealed.sender : 'A message for you';
-  const needsActivity = !completion.complete && !chapter?.canDone && !finale;
+  // An organizer can mark a chapter complete without finishing its activity.
+  const needsActivity =
+    !finale &&
+    !chapter?.canDone &&
+    (!arrived || (chapter.activity !== 'completed' && chapter.activity !== 'skipped'));
   const messageReady =
     !finale && !book && (chapter?.activity === 'completed' || chapter?.activity === 'skipped');
   if (locked && !status) return <AccessNotice revoked retry={goRefresh} close={back} />;

@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { release, useAdventureAccess } from '../access';
+import { useAdventureAccess } from '../access';
+import { release } from '../time';
 import { discover } from '../api';
 
 const mockOverview = {};

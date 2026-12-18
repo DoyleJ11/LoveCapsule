@@ -4,8 +4,8 @@ import { useAuth } from '../../providers/AuthProvider';
 import { useCouple } from '../../providers/CoupleProvider';
 import type { Discovery } from '../../types/adventure';
 import { Denied, discover } from './api';
+import { release } from './time';
 
-export const release = Date.parse('2026-12-20T07:00:00Z');
 type Access = { owner: string; runs: Discovery[]; refresh: () => void };
 export const AdventureAccess = createContext<Access | null>(null);
 

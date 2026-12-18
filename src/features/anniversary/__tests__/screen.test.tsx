@@ -895,8 +895,8 @@ it.each([false, true])(
   'allows skipping the opening and respects reduced motion %s',
   async (reduced) => {
     const setting = jest
-      .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
-      .mockResolvedValue(reduced);
+      .mocked(AccessibilityInfo.isReduceMotionEnabled)
+      .mockResolvedValueOnce(reduced);
     // Hold the native animation open until the user skips it.
     const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
       start: jest.fn(),
@@ -923,7 +923,6 @@ it.each([false, true])(
       expect(visit).toHaveBeenCalledTimes(1);
     } finally {
       timing.mockRestore();
-      setting.mockRestore();
     }
   }
 );
@@ -1191,8 +1190,8 @@ it('keeps the original conflicting quiz question and both choices together', asy
 });
 
 it('stops an active reveal immediately when Reduce Motion changes', async () => {
-  const setting = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
-  const listen = jest.spyOn(AccessibilityInfo, 'addEventListener');
+  jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValueOnce(false);
+  const listen = jest.mocked(AccessibilityInfo.addEventListener);
   const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
     start: jest.fn(),
     stop: jest.fn(),
@@ -1217,8 +1216,6 @@ it('stops an active reveal immediately when Reduce Motion changes', async () => 
     expect(view.queryByText('Play video')).toBeNull();
     expect(view.getByText('Continue chapter')).toBeTruthy();
   } finally {
-    setting.mockRestore();
-    listen.mockRestore();
     timing.mockRestore();
   }
 });
@@ -1301,4 +1298,47 @@ it('a participant can open a saved print directly and leave the collage unchange
   expect(v.queryByText('Marked done')).toBeNull();
   expect(v.queryByText('Mark done with photo')).toBeNull();
   expect(visit).not.toHaveBeenCalled();
+});
+
+it('keeps an unfinished quiz reachable after separate completion and video overrides', async () => {
+  const back = jest.fn();
+  setChapter('white-rock', {
+    ...arrived,
+    ...revealed,
+    completion: { ...stamp, source: 'manual' },
+    canDone: false,
+    activity: 'in_progress',
+    responses: { q1: 'a' },
+  });
+  const view = render(chapterScreen('white-rock', false, back));
+  fireEvent.press(await view.findByText('Continue chapter'));
+  expect(back).not.toHaveBeenCalled();
+  await waitFor(() => expect(view.getByRole('button', { name: 'Next question' })).toBeEnabled());
+  fireEvent.press(await view.findByText('Next question'));
+  await view.findByText('Question 2');
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('keeps the reveal still after a tap during the accessibility check', async () => {
+  let finish!: (value: boolean) => void;
+  const setting = jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const timing = jest.spyOn(Animated, 'timing');
+  try {
+    setChapter('art-gallery', { ...arrived, ...unlocked });
+    const view = render(chapterScreen('art-gallery'));
+    const open = await view.findByText('Open video');
+    setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+    fireEvent.press(open);
+    fireEvent(await view.findByText('From Someone special'), 'touchStart');
+    expect(setting).toHaveBeenCalled();
+    await act(async () => finish(false));
+    expect(timing).not.toHaveBeenCalled();
+    expect(view.getByText('Continue chapter')).toBeTruthy();
+  } finally {
+    timing.mockRestore();
+  }
 });

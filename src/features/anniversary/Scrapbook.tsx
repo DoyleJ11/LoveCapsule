@@ -14,6 +14,7 @@ import {
   Glyph,
   Notice,
 } from './cards';
+import { memoryTime } from './time';
 import { ordered, progress, titles } from './stops';
 
 const pages: Record<
@@ -27,19 +28,6 @@ const pages: Record<
   robson: { icon: 'camera-retro', label: 'Then & now' },
   dinner: { icon: 'heart', label: 'One last thing…' },
 };
-
-const format = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Vancouver',
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
-
-export function memoryTime(at: string) {
-  return format.format(new Date(at)) + ' Vancouver';
-}
 
 export function Letter({ text, compact }: { text: string; compact: boolean }) {
   const manuscript = { fontSize: 18, lineHeight: 27 };
