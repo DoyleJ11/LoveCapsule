@@ -26,6 +26,7 @@ function fixture(jobs: Job[] = [job]) {
     },
     referenced: async () => false,
     remove: async () => {},
+    adventureAbsent: async () => true,
     deleteUser: async () => {},
     canNotify: async () => true,
     fetch: async () => Response.json({ data: { status: "ok", id: "ticket" } }),
@@ -113,4 +114,49 @@ Deno.test("inactive or rescheduled notices are skipped and payloads never expose
     return Response.json({ data: { status: "ok", id: "ticket" } });
   };
   await handleMaintenance(request(), secret, service);
+});
+Deno.test("private cleanup checks the right bucket and fails closed on other targets", async () => {
+  const path = "a/12345678-abcd-4000-9000-123456789abc";
+  const jobs: Job[] = ["other", "anniversary-media", "entry-media"].map(
+    (bucket) => ({
+      ...job,
+      kind: "cleanup",
+      payload: { path, bucket },
+      dedupe_key: bucket + ":" + path,
+    }),
+  );
+  const { service, calls } = fixture(jobs);
+  const removed: string[] = [];
+  service.referenced = async (_, bucket) => bucket === "entry-media";
+  service.remove = async (p, b) => {
+    removed.push(b + ":" + p);
+  };
+  await handleMaintenance(request(), secret, service);
+  assert(calls[0][1] === "retry");
+  assert(removed.length === 1 && removed[0] === "anniversary-media:" + path);
+});
+
+Deno.test("private cleanup retries while ordinary reads still return cached bytes", async () => {
+  const path = "a/12345678-abcd-4000-9000-123456789abc";
+  const { service, calls } = fixture([{
+    ...job,
+    kind: "cleanup",
+    payload: { path, bucket: "anniversary-media" },
+    dedupe_key: "anniversary-media:" + path,
+  }]);
+  let checks = 0;
+  service.adventureAbsent = async (key) => {
+    assert(key === path);
+    return ++checks > 1;
+  };
+  await handleMaintenance(request(), secret, service);
+  assert(calls[0][1] === "retry");
+  await handleMaintenance(request(), secret, service);
+  assert(calls[1][1] === "done");
+  service.referenced = async () => true;
+  service.remove = async () => {
+    throw new Error("should retain");
+  };
+  await handleMaintenance(request(), secret, service);
+  assert(checks === 2 && calls[2][1] === "done");
 });

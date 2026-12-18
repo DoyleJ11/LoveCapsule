@@ -3,6 +3,213 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      adventure_events: {
+        Row: {
+          id: string;
+          couple_id: string;
+          participant_id: string;
+          organizer_id: string;
+          organizer_enabled: boolean;
+          published: boolean;
+          disabled: boolean;
+          detached_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          couple_id: string;
+          participant_id: string;
+          organizer_id: string;
+          organizer_enabled?: boolean;
+          published?: boolean;
+          disabled?: boolean;
+          detached_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          couple_id?: string;
+          participant_id?: string;
+          organizer_id?: string;
+          organizer_enabled?: boolean;
+          published?: boolean;
+          disabled?: boolean;
+          detached_at?: string | null;
+        };
+        Relationships: [];
+      };
+      adventure_media: {
+        Row: {
+          id: string;
+          event_id: string;
+          revision: number;
+          run_id: string | null;
+          chapter: string;
+          slot: string;
+          kind: string;
+          mime: string;
+          bytes: number;
+          sha256: string;
+          object_key: string;
+          status: string;
+          request_id: string | null;
+          replaces: string | null;
+          base_version: number | null;
+          edit_version: number;
+          caption: string;
+          expires_at: string | null;
+          committed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          event_id: string;
+          revision: number;
+          run_id?: string | null;
+          chapter: string;
+          slot: string;
+          kind: string;
+          mime: string;
+          bytes: number;
+          sha256: string;
+          object_key?: string;
+          status?: string;
+          request_id?: string | null;
+          replaces?: string | null;
+          base_version?: number | null;
+          edit_version?: number;
+          caption?: string;
+          expires_at?: string | null;
+          committed_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          event_id?: string;
+          revision?: number;
+          run_id?: string | null;
+          chapter?: string;
+          slot?: string;
+          kind?: string;
+          mime?: string;
+          bytes?: number;
+          sha256?: string;
+          object_key?: string;
+          status?: string;
+          request_id?: string | null;
+          replaces?: string | null;
+          base_version?: number | null;
+          edit_version?: number;
+          caption?: string;
+          expires_at?: string | null;
+          committed_at?: string | null;
+        };
+        Relationships: [];
+      };
+      adventure_overrides: {
+        Row: {
+          run_id: string;
+          actor_id: string;
+          request_id: string;
+          action: string;
+          chapter: string | null;
+          reason: string;
+          digest: string;
+          applied_at: string;
+          old_version: number;
+          new_version: number;
+          changes: Json;
+        };
+        Insert: {
+          run_id: string;
+          actor_id: string;
+          request_id: string;
+          action: string;
+          chapter?: string | null;
+          reason: string;
+          digest: string;
+          applied_at?: string;
+          old_version: number;
+          new_version: number;
+          changes: Json;
+        };
+        Update: {
+          run_id?: string;
+          actor_id?: string;
+          request_id?: string;
+          action?: string;
+          chapter?: string | null;
+          reason?: string;
+          digest?: string;
+          applied_at?: string;
+          old_version?: number;
+          new_version?: number;
+          changes?: Json;
+        };
+        Relationships: [];
+      };
+      adventure_revisions: {
+        Row: {
+          event_id: string;
+          revision: number;
+          preview_only: boolean;
+          digest: string | null;
+          content: Json | null;
+        };
+        Insert: {
+          event_id: string;
+          revision: number;
+          preview_only: boolean;
+          digest?: string | null;
+          content?: Json | null;
+        };
+        Update: {
+          event_id?: string;
+          revision?: number;
+          preview_only?: boolean;
+          digest?: string | null;
+          content?: Json | null;
+        };
+        Relationships: [];
+      };
+      adventure_runs: {
+        Row: {
+          id: string;
+          event_id: string;
+          revision: number;
+          mode: string;
+          preview_at: string | null;
+          retired_at: string | null;
+          began_at: string | null;
+          date_bypass: boolean;
+          gps_bypass: boolean;
+          version: number;
+          state: Json;
+        };
+        Insert: {
+          id?: string;
+          event_id: string;
+          revision: number;
+          mode: string;
+          preview_at?: string | null;
+          retired_at?: string | null;
+          began_at?: string | null;
+          date_bypass?: boolean;
+          gps_bypass?: boolean;
+          version?: number;
+          state?: Json;
+        };
+        Update: {
+          id?: string;
+          event_id?: string;
+          revision?: number;
+          mode?: string;
+          preview_at?: string | null;
+          retired_at?: string | null;
+          began_at?: string | null;
+          date_bypass?: boolean;
+          gps_bypass?: boolean;
+          version?: number;
+          state?: Json;
+        };
+        Relationships: [];
+      };
       annual_reveal_entries: {
         Row: {
           couple_id: string;
@@ -561,6 +768,146 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      adventure_arrived: { Args: { p_pin: Json | null; p_sample: Json | null }; Returns: boolean };
+      adventure_asset: {
+        Args: {
+          p_run: string | null;
+          p_mode: string | null;
+          p_id: string | null;
+          p_upload?: boolean | null;
+        };
+        Returns: Json;
+      };
+      adventure_commit_photo: {
+        Args: { p_run: string | null; p_mode: string | null; p_id: string | null };
+        Returns: Json;
+      };
+      adventure_content: {
+        Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
+        Returns: Json;
+      };
+      adventure_dashboard: { Args: { p_run: string | null; p_mode: string | null }; Returns: Json };
+      adventure_done_allowed: {
+        Args: { p_chapter: string | null; p_state: Json | null };
+        Returns: boolean;
+      };
+      adventure_edit_photo: {
+        Args: {
+          p_run: string | null;
+          p_mode: string | null;
+          p_id: string | null;
+          p_version: number | null;
+          p_caption?: string | null;
+          p_remove?: boolean | null;
+        };
+        Returns: Json;
+      };
+      adventure_grants: {
+        Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
+        Returns: Json;
+      };
+      adventure_import: {
+        Args: {
+          p_step: string | null;
+          p_target: Json | null;
+          p_mode: string | null;
+          p_revision: number | null;
+          p_digest: string | null;
+          p_assets: Json | null;
+          p_content: Json | null;
+          p_allow_live?: boolean | null;
+        };
+        Returns: Json;
+      };
+      adventure_list: { Args: Record<string, never>; Returns: Json };
+      adventure_lock: {
+        Args: { p_run: string | null; p_mode: string | null; p_access: string | null };
+        Returns: Database['public']['Tables']['adventure_runs']['Row'];
+      };
+      adventure_now: { Args: Record<string, never>; Returns: string };
+      adventure_object_absent: { Args: { p_path: string | null }; Returns: boolean };
+      adventure_object_exists: {
+        Args: { p_media: Database['public']['Tables']['adventure_media']['Row'] | null };
+        Returns: boolean;
+      };
+      adventure_override: {
+        Args: {
+          p_run: string | null;
+          p_mode: string | null;
+          p_request: string | null;
+          p_action: string | null;
+          p_reason: string | null;
+          p_chapter?: string | null;
+          p_confirm?: boolean | null;
+          p_repair?: string[] | null;
+        };
+        Returns: Json;
+      };
+      adventure_prepare_photo: {
+        Args: {
+          p_run: string | null;
+          p_mode: string | null;
+          p_request: string | null;
+          p_chapter: string | null;
+          p_slot: string | null;
+          p_bytes: number | null;
+          p_sha256: string | null;
+          p_replaces?: string | null;
+          p_base_version?: number | null;
+        };
+        Returns: Json;
+      };
+      adventure_queue: { Args: { p_path: string | null }; Returns: string };
+      adventure_referenced: { Args: { p_path: string | null }; Returns: boolean };
+      adventure_released: {
+        Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
+        Returns: boolean;
+      };
+      adventure_save: {
+        Args: { p_run: Database['public']['Tables']['adventure_runs']['Row'] | null };
+        Returns: Database['public']['Tables']['adventure_runs']['Row'];
+      };
+      adventure_scrapbook: {
+        Args: { p_run: string | null; p_mode: string | null; p_chapter?: string | null };
+        Returns: Json;
+      };
+      adventure_scrapbook_asset: {
+        Args: { p_run: string | null; p_mode: string | null; p_id: string | null };
+        Returns: Json;
+      };
+      adventure_seed: {
+        Args: {
+          p_step: string | null;
+          p_target: Json | null;
+          p_revision: number | null;
+          p_digest: string | null;
+          p_asset: string | null;
+          p_sha256: string | null;
+          p_bytes: number | null;
+          p_content?: Json | null;
+          p_mode?: string | null;
+          p_full?: boolean | null;
+        };
+        Returns: Json;
+      };
+      adventure_stamp: { Args: { p_source: string | null }; Returns: Json };
+      adventure_status: {
+        Args: { p_run: string | null; p_mode: string | null; p_chapter?: string | null };
+        Returns: Json;
+      };
+      adventure_sweep: { Args: Record<string, never>; Returns: undefined };
+      adventure_visit: {
+        Args: {
+          p_run: string | null;
+          p_mode: string | null;
+          p_action: string | null;
+          p_chapter?: string | null;
+          p_key?: string | null;
+          p_value?: string | null;
+          p_sample?: Json | null;
+        };
+        Returns: Json;
+      };
       anniversary_in_year: {
         Args: { p_anniversary: string | null; p_year: number | null };
         Returns: string;

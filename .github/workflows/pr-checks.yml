@@ -34,6 +34,12 @@ jobs:
       - name: Run tests
         run: npm run test:ci
 
+      - name: Check private provisioner with synthetic media
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm run test:provision
+
       - name: Upload coverage report
         uses: codecov/codecov-action@v4
         if: always()
@@ -76,9 +82,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install locked dependencies for Deno type checking
+        run: npm ci --ignore-scripts
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
       - run: deno fmt --check supabase/functions
-      - run: deno check supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts
-      - run: deno test supabase/functions/maintenance/tests
+      - run: deno check supabase/functions/adventure-media/index.ts supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts
+      - run: deno test supabase/functions/maintenance/tests supabase/functions/adventure-media

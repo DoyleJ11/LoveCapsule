@@ -2,7 +2,7 @@
   "expo": {
     "name": "LoveCapsule",
     "slug": "timecapsule-diary",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "lovecapsule",
@@ -17,9 +17,9 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.timecapsule.diary",
       "infoPlist": {
-        "NSCameraUsageDescription": "Take photos for your diary entries",
-        "NSPhotoLibraryUsageDescription": "Choose photos for your diary entries",
-        "NSLocationWhenInUseUsageDescription": "Add locations to your diary entries",
+        "NSCameraUsageDescription": "Take photos for your diary and scrapbook",
+        "NSPhotoLibraryUsageDescription": "Choose photos for your diary and scrapbook",
+        "NSLocationWhenInUseUsageDescription": "Add a location to a diary entry or check your arrival when you ask",
         "NSMicrophoneUsageDescription": "Record voice memos for your diary entries",
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -36,14 +36,14 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow LoveCapsule to access your photos for diary entries",
-          "cameraPermission": "Allow LoveCapsule to use the camera for diary entries"
+          "photosPermission": "Allow LoveCapsule to access your photos for your diary and scrapbook",
+          "cameraPermission": "Allow LoveCapsule to use the camera for your diary and scrapbook"
         }
       ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow LoveCapsule to use your location for diary entries"
+          "locationWhenInUsePermission": "Allow LoveCapsule to add a location to a diary entry or check your arrival when you ask"
         }
       ],
       "@react-native-community/datetimepicker",
