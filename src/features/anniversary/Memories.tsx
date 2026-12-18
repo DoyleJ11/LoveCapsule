@@ -32,7 +32,7 @@ const layout = StyleSheet.create({
   tile: { width: '48%' },
   print: {
     padding: 9,
-    paddingBottom: 13,
+    paddingBottom: 11,
     borderRadius: 4,
     gap: 8,
     shadowColor: '#291c15',
@@ -40,7 +40,9 @@ const layout = StyleSheet.create({
     shadowRadius: 5,
     shadowOffset: { width: 0, height: 2 },
   },
-  category: { minHeight: 38, justifyContent: 'center' },
+  category: { gap: 4, justifyContent: 'center', flexGrow: 1 },
+  printNote: { flexGrow: 1, justifyContent: 'center' },
+  emptyNote: { marginTop: 24 },
   printTitle: {
     fontSize: 14,
     lineHeight: 19,
@@ -56,7 +58,7 @@ const layout = StyleSheet.create({
     gap: 20,
     flexGrow: 1,
     justifyContent: 'center',
-    paddingBottom: 36,
+    paddingBottom: 20,
   },
   inset: {
     position: 'absolute',
@@ -174,7 +176,7 @@ function SlotStatus({
 function Hunt({ sync, chapter, book }: Props) {
   const { prompts = [], responses = {} } = chapter;
   const { height } = useWindowDimensions();
-  const printHeight = height >= 900 ? 122 : 106;
+  const printHeight = height >= 900 ? 122 : 98;
   const [selection, select] = useState<{
     slot: string;
     collage: boolean;
@@ -234,7 +236,7 @@ function Hunt({ sync, chapter, book }: Props) {
           <Label>
             Granville Island / {count} of {prompts.length}
           </Label>
-          <Heading>The little things</Heading>
+          <Heading large>The little things</Heading>
         </View>
       ) : !book ? (
         <Heading>Granville Island</Heading>
@@ -242,26 +244,32 @@ function Hunt({ sync, chapter, book }: Props) {
       <View style={collage ? layout.grid : layout.choices}>
         {prompts.map(({ id, text }, i) => {
           const photo = saved(chapter, id);
-          if (!collage)
+          if (!collage) {
+            const found = !!responses[id];
+            const subtitle = found
+              ? photo
+                ? 'Done · Photo saved'
+                : 'Done · Add photo later'
+              : photo
+                ? 'Photo saved'
+                : 'Find a photo';
             return (
               <Row
-                minHeight={height > 730 ? 84 : 68}
+                hunt
                 key={id}
                 title={text}
-                icon={responses[id] ? 'check' : i === 3 ? 'coffee' : i === 2 ? 'home' : 'camera'}
-                good={!!responses[id]}
-                label={responses[id] ? text + ', found' : text}
-                subtitle={photo && !responses[id] ? 'Photo saved' : undefined}
+                icon={found ? 'check' : i === 3 ? 'coffee' : i === 2 ? 'home' : 'camera'}
+                good={found}
+                art={
+                  photo ? <PrivatePhoto thumbnail sync={sync} id={photo.id} label={text} /> : null
+                }
+                subtitle={subtitle}
                 onPress={() => edit(id)}
               />
             );
+          }
           const print = (
             <>
-              <View style={layout.category}>
-                <Copy center style={layout.printTitle}>
-                  {text}
-                </Copy>
-              </View>
               {photo ? (
                 <PrivatePhoto
                   key={photo.id}
@@ -278,11 +286,16 @@ function Hunt({ sync, chapter, book }: Props) {
                   height={stack ? 210 : printHeight}
                 />
               )}
-              {photo?.caption ? (
-                <Copy center style={layout.caption}>
-                  {photo.caption}
+              <View style={layout.category}>
+                <Copy center style={layout.printTitle}>
+                  {text}
                 </Copy>
-              ) : null}
+                {photo?.caption ? (
+                  <Copy center style={layout.caption}>
+                    {photo.caption}
+                  </Copy>
+                ) : null}
+              </View>
               {!shared ? <SlotStatus scope={sync.scope} chapter={chapter} slot={id} /> : null}
             </>
           );
@@ -313,7 +326,11 @@ function Hunt({ sync, chapter, book }: Props) {
           );
         })}
       </View>
-      {book ? <Note>{chapter.message}</Note> : null}
+      {book && chapter.message ? (
+        <View style={chapter.canOpen && chapter.openedAt ? layout.printNote : layout.emptyNote}>
+          <Note large>{chapter.message}</Note>
+        </View>
+      ) : null}
     </>
   );
 }
@@ -385,7 +402,7 @@ export function Memories({
       title={
         robson ? 'Our rink photo' : id === 'head-spa' ? 'A moment to ourselves' : 'At the gallery'
       }
-      note={<Note>{chapter.message}</Note>}
+      note={<Note large={robson && !book}>{chapter.message}</Note>}
       sync={sync}
       target={target}
       comparison={comparison}

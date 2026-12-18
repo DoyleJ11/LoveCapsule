@@ -111,36 +111,46 @@ export function Quiz({
         </View>
       ) : (
         <>
-          {!saved.length && number === 1 ? <Note>{chapter.message}</Note> : null}
-          <View style={styles.middle}>
-            <Heading>{current.text}</Heading>
-            {current.options.map((o) => {
-              const chosen = answered && o.id === answer;
-              const correct = answered && o.id === current.correct;
-              return (
-                <Choice
-                  key={o.id}
-                  title={o.text}
-                  saved={correct}
-                  selected={chosen}
-                  hint={
-                    correct && current.correct
-                      ? 'Correct answer'
-                      : chosen
-                        ? 'Your answer'
-                        : undefined
-                  }
-                  disabled={draft.loading || draft.busy}
-                  onPress={
-                    answered
-                      ? undefined
-                      : () => draft.submit({ question: current.id, option: o.id })
-                  }
-                />
-              );
-            })}
+          <Heading>{current.text}</Heading>
+          <View style={styles.quizBody}>
+            <View style={styles.quizOptions}>
+              {current.options.map((o) => {
+                const chosen = answered && o.id === answer;
+                const correct = answered && o.id === current.correct;
+                return (
+                  <Choice
+                    key={o.id}
+                    roomy
+                    title={o.text}
+                    saved={correct}
+                    selected={chosen}
+                    hint={
+                      correct && current.correct
+                        ? 'Correct answer'
+                        : chosen
+                          ? 'Your answer'
+                          : undefined
+                    }
+                    disabled={draft.loading || draft.busy}
+                    onPress={
+                      answered
+                        ? undefined
+                        : () => draft.submit({ question: current.id, option: o.id })
+                    }
+                  />
+                );
+              })}
+            </View>
+            <View style={styles.quizNote}>
+              {answered ? (
+                <Note large label="What I remember">
+                  {current.explanation}
+                </Note>
+              ) : !saved.length && number === 1 ? (
+                <Note large>{chapter.message}</Note>
+              ) : null}
+            </View>
           </View>
-          {answered ? <Note label="What I remember">{current.explanation}</Note> : null}
           <Button
             title={final ? 'Continue' : 'Next question'}
             icon="arrow-right"

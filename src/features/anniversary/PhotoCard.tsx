@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Image, TextInput, View } from 'react-native';
+import { Alert, Image, Pressable, TextInput, View } from 'react-native';
 
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
 import { Conflict, Denied, editPhoto, sharedBook, sign } from './api';
@@ -19,6 +19,7 @@ import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
 import { usePending, type Sync } from './usePending';
 
 type PhotoProps = {
+  thumbnail?: boolean;
   print?: boolean;
   height?: number;
   sync: Sync;
@@ -30,7 +31,7 @@ export function PrivatePhoto(props: PhotoProps) {
   return <AuthorizedPhoto key={props.sync.scope + '.' + props.id} {...props} />;
 }
 
-function AuthorizedPhoto({ sync, id, label, height, print }: PhotoProps) {
+function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoProps) {
   const [uri, setUri] = useState<string>();
   const [attempt, retry] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -49,6 +50,13 @@ function AuthorizedPhoto({ sync, id, label, height, print }: PhotoProps) {
     return () => controller.abort();
   }, [run, id, attempt, deny]);
 
+  // A find is already a button. Its editor owns retries if the thumbnail fails.
+  if (thumbnail && (!uri || failed))
+    return (
+      <View style={styles.huntThumbnail}>
+        <Glyph name="image" size={24} />
+      </View>
+    );
   return (
     <>
       {failed ? (
@@ -68,8 +76,14 @@ function AuthorizedPhoto({ sync, id, label, height, print }: PhotoProps) {
             cache: 'reload',
             headers: { 'Cache-Control': 'no-store' },
           }}
-          style={height ? [styles.frame, { height }, print && styles.printPhoto] : styles.photo}
-          resizeMode={height ? 'cover' : 'contain'}
+          style={
+            thumbnail
+              ? styles.huntThumbnail
+              : height
+                ? [styles.frame, { height }, print && styles.printPhoto]
+                : styles.photo
+          }
+          resizeMode={thumbnail || height ? 'cover' : 'contain'}
           onError={() => setFailed(true)}
         />
       ) : (
@@ -263,6 +277,28 @@ export function EmptyPhoto({
     </View>
   );
 }
+function DinnerCaption({ caption, onEdit }: { caption: string; onEdit: () => void }) {
+  const colors = useColors();
+  const stack = useStacked();
+  return (
+    <View style={styles.dinnerCaption}>
+      <Pressable
+        onPress={onEdit}
+        accessibilityRole="button"
+        accessibilityLabel="Edit photo"
+        style={[styles.dinnerEdit, !stack && styles.dinnerAction]}
+      >
+        <Glyph name="pencil" size={13} />
+        <Copy style={{ ...styles.dinnerEditText, color: colors.link }}>Edit photo</Copy>
+      </Pressable>
+      {caption ? (
+        <Copy muted center style={stack ? styles.flex : styles.dinnerCaptionText}>
+          {caption}
+        </Copy>
+      ) : null}
+    </View>
+  );
+}
 function EditablePhoto({
   sync,
   photos = [],
@@ -409,10 +445,17 @@ function EditablePhoto({
     </Pair>
   );
   const editor = expanded || inline || !!edit || !!draft;
+  const dinner = target.chapter === 'dinner';
+  const photoStep = !!onContinue && !current && !editor;
+  const message = note ? (
+    <View style={paired && action ? styles.rinkNote : styles.middle}>{note}</View>
+  ) : null;
   return (
-    <View style={target.chapter === 'dinner' ? styles.group : styles.story}>
+    <View style={dinner ? styles.group : photoStep ? styles.photoStep : styles.story}>
       {!draft && !edit ? comparison : null}
-      {target.chapter === 'white-rock' && !current ? <Heading small>{title}</Heading> : null}
+      {target.chapter === 'white-rock' && !current ? (
+        <Heading small={!photoStep}>{title}</Heading>
+      ) : null}
       {current && !editor ? (
         <>
           {!paired ? (
@@ -423,7 +466,9 @@ function EditablePhoto({
               height={target.chapter === 'dinner' ? 164 : 280}
             />
           ) : null}
-          {current.caption ? (
+          {dinner ? (
+            <DinnerCaption caption={current.caption} onEdit={() => expand(true)} />
+          ) : current.caption ? (
             <Copy center muted>
               {current.caption}
             </Copy>
@@ -464,11 +509,11 @@ function EditablePhoto({
           </View>
         </Pair>
       ) : null}
-      {current && !editor && note ? <View style={styles.middle}>{note}</View> : null}
+      {current && !editor ? message : null}
       {expanded && !inline && !draft && !edit && current ? (
         <Button quiet title="Close editor" onPress={() => expand(false)} />
       ) : null}
-      {current && !editor ? (
+      {current && !editor && !dinner ? (
         <Button
           title="Edit photo"
           quiet
@@ -585,8 +630,14 @@ function EditablePhoto({
           {!pending && !paired ? (
             <EmptyPhoto label="Add photo" height={target.chapter === 'dinner' ? 164 : 248} />
           ) : null}
-          {note ? <View style={styles.middle}>{note}</View> : null}
-          {!pending ? <View style={styles.bottom}>{captureButtons}</View> : null}
+          {message}
+          {!pending ? (
+            photoStep ? (
+              captureButtons
+            ) : (
+              <View style={styles.bottom}>{captureButtons}</View>
+            )
+          ) : null}
         </>
       ) : null}
       {action ? (

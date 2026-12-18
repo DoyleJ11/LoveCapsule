@@ -538,6 +538,47 @@ it('renews after a player error at the last position, pauses on exit and ignores
   expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(2);
 });
 
+it('shows only saved hunt thumbnails and distinguishes a completed find from an upload', async () => {
+  const chapter = {
+    ...arrived,
+    prompts: huntPrompts,
+    activity: 'in_progress',
+    responses: { silos: 'photo', reminder: 'manual' },
+    photos: [
+      { ...picture, slot: 'silos' },
+      { ...picture, id: 'pending-photo', slot: 'treat', status: 'pending' },
+    ],
+  };
+  setChapter('granville', chapter);
+  const view = render(chapterScreen('granville'));
+  const image = await view.findByLabelText('Find 1');
+  expect(image.props.source.uri).toBe('sample');
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(sign).toHaveBeenCalledWith(one, 'new', expect.any(AbortSignal));
+  expect(view.getByRole('button', { name: 'Find 1, Done · Photo saved' })).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Find 2, Done · Add photo later' })).toBeTruthy();
+  expect(view.getAllByText('Find a photo')).toHaveLength(2);
+  fireEvent(image, 'error');
+  expect(view.queryByText('Retry photo')).toBeNull();
+  fireEvent.press(view.getByText('Find 1'));
+  await view.findByDisplayValue('Saved caption');
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('keeps a saved photo on an unfinished find separate from the completed count', async () => {
+  setChapter('granville', {
+    ...arrived,
+    prompts: huntPrompts,
+    photos: [{ ...picture, slot: 'silos' }],
+  });
+  const view = render(chapterScreen('granville'));
+  await view.findByLabelText('Find 1');
+  expect(view.getByText('Granville Island / 0 of 4')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Find 1, Photo saved' })).toBeTruthy();
+  expect(view.queryByText('Done · Photo saved')).toBeNull();
+  expect(visit).not.toHaveBeenCalled();
+});
+
 it('attests all four finds independently, including an upload failure, and preserves empty collage slots', async () => {
   const items = { ...arrived, prompts: huntPrompts };
   setChapter('granville', items);

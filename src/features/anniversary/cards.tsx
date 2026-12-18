@@ -97,12 +97,18 @@ export function Heading({
   children,
   center,
   small,
-}: PropsWithChildren<{ center?: boolean; small?: boolean }>) {
+  large,
+}: PropsWithChildren<{ center?: boolean; small?: boolean; large?: boolean }>) {
   const c = useColors();
   return (
     <Text
       accessibilityRole="header"
-      style={[small ? styles.heading : styles.title, { color: c.text }, center && styles.center]}
+      style={[
+        small ? styles.heading : styles.title,
+        large && styles.largeTitle,
+        { color: c.text },
+        center && styles.center,
+      ]}
     >
       {children}
     </Text>
@@ -131,19 +137,22 @@ export function Display({
     </Text>
   );
 }
-export function Label({ children }: PropsWithChildren) {
+export function Label({ children, large }: PropsWithChildren<{ large?: boolean }>) {
   const c = useColors();
-  return <Text style={[styles.eyebrow, { color: c.link }]}>{children}</Text>;
+  return (
+    <Text style={[styles.eyebrow, large && styles.largeLabel, { color: c.link }]}>{children}</Text>
+  );
 }
 export function Note({
   children,
   label = 'A note from Jack',
-}: PropsWithChildren<{ label?: string }>) {
+  large,
+}: PropsWithChildren<{ label?: string; large?: boolean }>) {
   const c = useColors();
   return children ? (
     <View style={[styles.note, { borderLeftColor: c.primary }]}>
-      <Label>{label}</Label>
-      <Copy style={styles.personal}>{children}</Copy>
+      <Label large={large}>{label}</Label>
+      <Copy style={large ? styles.largePersonal : styles.personal}>{children}</Copy>
     </View>
   ) : null;
 }
@@ -213,6 +222,7 @@ export function Choice({
   selected = false,
   hint,
   saved,
+  roomy,
   onPress,
   disabled,
 }: {
@@ -220,6 +230,7 @@ export function Choice({
   selected?: boolean;
   hint?: string;
   saved?: boolean;
+  roomy?: boolean;
   disabled?: boolean;
   onPress?: () => void;
 }) {
@@ -233,6 +244,7 @@ export function Choice({
       onPress={onPress}
       style={({ pressed }) => [
         styles.choice,
+        roomy && styles.quizChoice,
         {
           backgroundColor: saved ? c.sage : selected || pressed ? c.wash : c.surface,
           borderColor: saved ? c.positive : selected ? c.link : c.border,
@@ -244,7 +256,7 @@ export function Choice({
         size={22}
         color={saved ? c.positive : selected ? c.link : c.textSecondary}
       />
-      <Copy style={styles.strong}>{title}</Copy>
+      <Copy style={roomy ? styles.quizAnswer : styles.strong}>{title}</Copy>
     </Pressable>
   );
 }
@@ -256,9 +268,9 @@ export function Row({
   good,
   onPress,
   label,
-  minHeight,
+  hunt,
 }: {
-  minHeight?: number;
+  hunt?: boolean;
   title: string;
   subtitle?: string;
   icon: Icon;
@@ -268,6 +280,7 @@ export function Row({
   label?: string;
 }) {
   const c = useColors();
+  const print = art && !hunt;
   return (
     <Pressable
       accessibilityRole="button"
@@ -275,20 +288,26 @@ export function Row({
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
-        minHeight ? { minHeight } : null,
+        hunt && styles.huntRow,
         {
-          backgroundColor: art ? 'transparent' : c.surface,
+          backgroundColor: print ? 'transparent' : c.surface,
           opacity: pressed ? 0.68 : 1,
         },
-        art ? styles.printRow : null,
+        print ? styles.printRow : null,
       ]}
     >
       {art ?? (
-        <View style={[styles.circle, { backgroundColor: good ? c.sage : c.wash }]}>
-          <Glyph name={icon} size={19} color={good ? c.positive : c.link} />
+        <View
+          style={[
+            styles.circle,
+            hunt && styles.huntIcon,
+            { backgroundColor: good ? c.sage : c.wash },
+          ]}
+        >
+          <Glyph name={icon} size={hunt ? 24 : 19} color={good ? c.positive : c.link} />
         </View>
       )}
-      <View style={styles.flex}>
+      <View style={[styles.flex, hunt && styles.huntText]}>
         <Copy style={styles.strong}>{title}</Copy>
         {subtitle ? (
           <Copy muted style={styles.meta}>
@@ -434,6 +453,9 @@ export const styles = {
   spread: { flexGrow: 1, justifyContent: 'space-between', gap: 20 },
   card: { padding: 16, gap: 12, borderRadius: BorderRadius.lg },
   title: { fontSize: 28, lineHeight: 35, fontWeight: '700' },
+  largeTitle: { fontSize: 32, lineHeight: 40 },
+  largeLabel: { fontSize: 12, lineHeight: 18 },
+  largePersonal: { fontSize: 18, lineHeight: 28 },
   heading: { fontSize: 22, lineHeight: 28, fontWeight: '700' },
   eyebrow: {
     fontSize: 11,
@@ -487,6 +509,16 @@ export const styles = {
     alignItems: 'center',
     gap: 12,
   },
+  huntRow: { minHeight: 100, padding: 16, gap: 14 },
+  huntIcon: { width: 54, height: 54, borderRadius: 27 },
+  huntText: { gap: 4 },
+  huntThumbnail: {
+    width: 60,
+    height: 60,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   printRow: { padding: 0, minHeight: 72 },
   notice: {
     padding: 16,
@@ -507,10 +539,23 @@ export const styles = {
     gap: 12,
     minHeight: 56,
   },
+  quizBody: { flexGrow: 1, justifyContent: 'space-evenly', gap: 24 },
+  quizOptions: { gap: 16 },
+  quizChoice: { minHeight: 76, padding: 18, gap: 14 },
+  quizAnswer: { fontSize: 18, fontWeight: '600', lineHeight: 25 },
+  quizNote: { minHeight: 82 },
   meter: { flexDirection: 'row', gap: 5 },
   bar: { flex: 1, height: 6, borderRadius: 4 },
   frame: { width: '100%', borderRadius: 16 },
   story: { gap: 12, flexGrow: 1 },
+  rinkTitle: { marginBottom: 8 },
+  rinkNote: { paddingTop: 14 },
+  photoStep: { flexGrow: 1, justifyContent: 'center', gap: 18 },
+  dinnerCaption: { flexDirection: 'row', alignItems: 'center' },
+  dinnerAction: { minWidth: '25%' },
+  dinnerCaptionText: { flex: 1, marginRight: '25%' },
+  dinnerEdit: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dinnerEditText: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
   bottom: { marginTop: 'auto', gap: 12 },
   editLink: { alignSelf: 'flex-start', paddingHorizontal: 0 },
   printPhoto: { borderRadius: 3 },
@@ -521,7 +566,9 @@ export const styles = {
     borderWidth: 1,
     gap: 8,
   },
-  pier: { width: '100%', aspectRatio: 1.44 },
+  arrivalTitle: { marginTop: 24 },
+  arrivalText: { flexGrow: 1, justifyContent: 'flex-end', gap: 14, paddingBottom: 10 },
+  pier: { width: '100%', aspectRatio: 1.34, marginTop: 6 },
   pierImage: { width: '100%', height: '100%', borderRadius: 16 },
   photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 16 },
   loading: { justifyContent: 'center' },

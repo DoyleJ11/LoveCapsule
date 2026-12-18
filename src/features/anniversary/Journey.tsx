@@ -110,6 +110,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
 
   const arrived = chapter?.location;
   const lockedStop = chapter && !arrived && !(finale && chapter.canOpen);
+  const pierArrival = chapterId === 'white-rock' && lockedStop;
   const invitation = finale && chapter?.canOpen && !revealed;
   const ready = chapter?.canOpen && !revealed;
   const gift = ready && !shared && ((invitation && !book) || sealed || failed === 'open');
@@ -343,7 +344,12 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                     </RevealNote>
                   </View>
                 </>
-              ) : (chapterId === 'white-rock' || chapterId === 'granville') && arrived ? null : (
+              ) : (chapterId === 'white-rock' || chapterId === 'granville') &&
+                arrived ? null : pierArrival || chapterId === 'robson' ? (
+                <View style={pierArrival ? styles.arrivalTitle : styles.rinkTitle}>
+                  <Heading large>{name}</Heading>
+                </View>
+              ) : (
                 <Heading>{name}</Heading>
               )}
               {!completed && !revealPage && !firstLetter ? (
@@ -359,7 +365,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                           />
                         </View>
                       ) : null}
-                      <View style={styles.middle}>
+                      <View style={chapterId === 'white-rock' ? styles.arrivalText : styles.middle}>
                         {finale ? (
                           <>
                             <Display>A table for two</Display>
