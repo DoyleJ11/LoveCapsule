@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="245" viewBox="0 0 210 245">
+  <defs><radialGradient id="contact">
+    <stop stop-color="#622f20" stop-opacity=".34"/><stop offset=".56" stop-color="#754127" stop-opacity=".21"/><stop offset="1" stop-color="#98501b" stop-opacity="0"/>
+  </radialGradient></defs>
+  <ellipse cx="105" cy="220" rx="104" ry="13" fill="url(#contact)"/>
+</svg>

@@ -311,3 +311,16 @@ it('uses dedicated read-only access for the discovered live organizer and denies
     expect.objectContaining({ method: 'POST' })
   );
 });
+it('acknowledges the intro without sampling location or choosing a chapter', async () => {
+  rpc.mockResolvedValue(result({ version: 2 }));
+  await visit(live, undefined, { action: 'begin' });
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(rpc).toHaveBeenCalledWith('adventure_visit', {
+    p_run: live.run,
+    p_mode: live.mode,
+    p_action: 'begin',
+    p_chapter: null,
+  });
+  expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+});
