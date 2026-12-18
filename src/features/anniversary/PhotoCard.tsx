@@ -1,10 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Image, type ImageProps, useWindowDimensions, View } from 'react-native';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  type ImageProps,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
 import { Conflict, Denied, removePhoto, sharedBook, sign } from './api';
 import { Button, Copy, Heading, Pair, Notice, styles, useColors, useStacked, Glyph } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
+import { PhotoMemoryContext } from './photoMemory';
 import { usePending, type Sync } from './usePending';
 
 // Use the existing download to size the frame. The image stays fully visible
@@ -48,11 +56,15 @@ export function PrivatePhoto(props: PhotoProps) {
 }
 
 function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoProps) {
-  const [uri, setUri] = useState<string>();
+  const c = useColors();
+  const memory = useContext(PhotoMemoryContext);
+  const [warm] = useState(() => memory?.get(sync.run, id));
+  const [uri, setUri] = useState(warm?.uri);
   const [attempt, retry] = useState(0);
   const [failed, setFailed] = useState(false);
   const { run, deny } = sync;
   useLayoutEffect(() => {
+    if (warm && !attempt) return;
     const controller = new AbortController();
     void sign(run, id, controller.signal)
       .then((url) => {
@@ -64,7 +76,7 @@ function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoPro
         else setFailed(true);
       });
     return () => controller.abort();
-  }, [run, id, attempt, deny]);
+  }, [run, id, attempt, deny, warm]);
 
   // A find is already a button. Its editor owns retries if the thumbnail fails.
   if (thumbnail && (!uri || failed))
@@ -99,10 +111,24 @@ function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoPro
                 ? [styles.frame, { height }, print && styles.printPhoto]
                 : undefined
           }
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!attempt && warm) {
+              setUri(undefined);
+              retry(1);
+            } else setFailed(true);
+          }}
         />
       ) : (
-        <Copy>Opening photo…</Copy>
+        <View
+          style={[
+            styles.frame,
+            styles.photoLoading,
+            height ? { height } : { aspectRatio: 4 / 3 },
+            print && styles.printPhoto,
+          ]}
+        >
+          <ActivityIndicator accessibilityLabel="Opening photo" color={c.primaryAction} />
+        </View>
       )}
     </>
   );

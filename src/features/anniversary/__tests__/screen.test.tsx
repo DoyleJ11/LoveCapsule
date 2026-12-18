@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Button } from '../cards';
 import { Journey } from '../Journey';
+import { PhotoMemory, PhotoMemoryContext } from '../photoMemory';
 import { useState } from 'react';
 import type { AdventureChapter } from '../../../types/adventure';
 import * as api from '../api';
@@ -19,6 +20,26 @@ jest.mock('react-native-maps', () => ({ __esModule: true, default: 'MapView', Ma
 jest.mock('@expo/vector-icons/FontAwesome', () => 'Icon');
 
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+let mockShake: (() => void) | undefined;
+jest.mock('../GiftShake', () => ({
+  GiftShake: ({
+    onShake,
+    onAvailable,
+  }: {
+    onShake: () => void;
+    onAvailable: (ok: boolean) => void;
+  }) => {
+    require('react').useEffect(() => {
+      mockShake = onShake;
+      onAvailable(true);
+      return () => {
+        mockShake = undefined;
+        onAvailable(false);
+      };
+    }, [onAvailable, onShake]);
+    return null;
+  },
+}));
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'new-id') }));
 jest.mock('expo-file-system', () => ({
   Directory: class {
@@ -26,7 +47,18 @@ jest.mock('expo-file-system', () => ({
   },
   Paths: { document: 'private' },
 }));
-jest.mock('expo-video', () => ({ useVideoPlayer: () => mockPlayer, VideoView: () => null }));
+let mockVideo: {
+  onFullscreenEnter: () => void;
+  onFullscreenExit: () => void;
+  nativeControls: boolean;
+};
+jest.mock('expo-video', () => ({
+  useVideoPlayer: () => mockPlayer,
+  VideoView: (props: typeof mockVideo) => {
+    mockVideo = props;
+    return null;
+  },
+}));
 jest.mock('../api', () => ({
   ...jest.requireActual('../api'),
   read: jest.fn(),
@@ -47,6 +79,7 @@ const mockPlayer = {
     return { remove: () => mockEvents.delete(event) };
   },
   play: jest.fn(),
+  replay: jest.fn(),
   pause: jest.fn(),
   replaceAsync: jest.fn(),
 };
@@ -130,6 +163,7 @@ const local = { request: 'op', file: { uri: 'file:///draft.jpg', delete: jest.fn
 beforeEach(() => {
   jest.clearAllMocks();
   memory.clear();
+  jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValue(true);
   (restore as jest.Mock).mockReset();
   (capture as jest.Mock).mockReset();
   (sendPhoto as jest.Mock).mockReset();
@@ -208,9 +242,14 @@ it.each(['Stops', 'Continue chapter'])(
     fireEvent.press(await view.findByText('View message'));
     expect(sign).not.toHaveBeenCalled();
     setChapter('art-gallery', { ...ready, ...revealed }, 3);
-    fireEvent.press(view.getByText('Open video'));
+    fireEvent.press(view.getByRole('button', { name: 'Open gift' }));
     await view.findByText('From Someone special');
-    await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+    const play = await view.findByRole('button', { name: 'Play video' });
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    expect(view.queryByText('Continue chapter')).toBeNull();
+    fireEvent.press(play);
+    expect(mockPlayer.play).toHaveBeenCalledTimes(1);
+    act(() => mockEvents.get('playToEnd')!(undefined));
     expect(view.queryByText(/Play video|A little hello|Visit chapter|Back to the map/)).toBeNull();
     expect(visit.mock.calls.map((args) => args[2])).toEqual([
       { action: 'open' },
@@ -230,12 +269,16 @@ it('keeps remote reveal separate from arrival, opening, playback and Done. Retry
   read.mockResolvedValue(status({ ...revealed, pin: { radiusM: 50 } }, 3));
   expect(sign).not.toHaveBeenCalled();
   sign.mockRejectedValueOnce(new Error()).mockResolvedValueOnce('renewed');
-  fireEvent.press(view.getByText('Open video'));
+  fireEvent.press(view.getByText('View message'));
+  fireEvent.press(view.getByRole('button', { name: 'Open gift' }));
   await view.findByText('From Someone special');
   expect(view.queryByText('Play video')).toBeNull();
-  expect(view.getByText('Continue chapter')).toBeTruthy();
+  expect(view.getByText('Continue without video')).toBeTruthy();
   fireEvent.press(await view.findByText('Retry playback'));
-  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  const play = await view.findByRole('button', { name: 'Play video' });
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  fireEvent.press(play);
+  expect(mockPlayer.play).toHaveBeenCalledTimes(1);
   expect(mockPlayer.replaceAsync).toHaveBeenCalledWith({
     uri: 'renewed',
     useCaching: false,
@@ -259,10 +302,10 @@ it('permits Continue, Open and Done during photo failure. Restores the pending c
   expect(view.queryByText('Retry upload')).toBeNull();
   expect(view.getByText('A message for you')).toBeTruthy();
   read.mockResolvedValue(status({ ...done, ...revealed }, 3));
-  fireEvent.press(view.getByText('Open video'));
-  await view.findByText('Continue chapter');
+  fireEvent.press(view.getByRole('button', { name: 'Open gift' }));
+  await view.findByText('Continue without video');
   await waitFor(() => expect(visit).toHaveBeenCalledWith(one, 'white-rock', { action: 'done' }));
-  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  expect(mockPlayer.play).not.toHaveBeenCalled();
   read.mockResolvedValue(status({ ...done, ...revealed, completion: stamp, canDone: false }, 4));
   fireEvent.press(view.getByText('Scrapbook'));
   await view.findByText('All pages');
@@ -422,6 +465,92 @@ function chapterScreen(id: AdventureChapter, book = false, back = jest.fn()) {
 function setChapter(id: AdventureChapter, item: object, version = 2) {
   read.mockResolvedValue({ ...base, version, chapters: { [id]: item } });
 }
+it('warms only current photos for visited stops and uses them after a fresh chapter read', async () => {
+  const photos = new PhotoMemory();
+  const download = jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    blob: async () => ({ size: 42 }),
+  } as Response);
+  const create = URL.createObjectURL,
+    revoke = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:temporary');
+  URL.revokeObjectURL = jest.fn();
+  const robson = {
+    ...arrived,
+    order: 1,
+    original: 'original',
+    photos: [picture, { ...picture, id: 'draft', status: 'pending' }],
+  };
+  read.mockResolvedValue({ ...base, scrapbook: true, chapters: { robson, dinner: { order: 2 } } });
+  const view = render(
+    <View>
+      <PhotoMemoryContext.Provider value={photos}>
+        <Journey owner="actor.pair" run={one} open={jest.fn()} back={jest.fn()} />
+      </PhotoMemoryContext.Provider>
+    </View>
+  );
+  try {
+    await waitFor(() => expect(photos.get(one, 'new')).toBeDefined());
+    expect(sign.mock.calls.map(([, id]) => id)).toEqual(['original', 'new']);
+    expect(read.mock.calls.map(([, id]) => id)).toEqual([undefined, 'robson']);
+    expect(download).toHaveBeenCalledWith('sample', expect.objectContaining({ cache: 'no-store' }));
+    expect(photos.get({ ...one }, 'new')).toBeUndefined();
+    setChapter('robson', robson);
+    view.rerender(
+      <View>
+        <PhotoMemoryContext.Provider value={photos}>
+          <Journey
+            key="page"
+            owner="actor.pair"
+            run={one}
+            chapterId="robson"
+            startInBook
+            open={jest.fn()}
+            back={jest.fn()}
+          />
+        </PhotoMemoryContext.Provider>
+      </View>
+    );
+    const image = await view.findByLabelText('Our new rink photo');
+    expect(image.props.source.uri).toBe('blob:temporary');
+    expect(sign).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(3);
+    fireEvent(image, 'error');
+    await waitFor(() => expect(sign).toHaveBeenCalledTimes(3));
+    expect(view.getByLabelText('Our new rink photo').props.source.uri).toBe('sample');
+    photos.clear();
+    expect(photos.get(one, 'new')).toBeUndefined();
+  } finally {
+    view.unmount();
+    photos.clear();
+    download.mockRestore();
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = revoke;
+  }
+});
+it('cancels photo preparation on access loss and discards late results', async () => {
+  const photos = new PhotoMemory();
+  const controller = new AbortController();
+  let resolve!: (value: string) => void;
+  setChapter('robson', { ...arrived, original: 'original' });
+  sign.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  const warm = photos.warm(one, ['robson'], 1, controller);
+  await waitFor(() => expect(sign).toHaveBeenCalledTimes(1));
+  photos.clear();
+  resolve('late');
+  await warm;
+  expect(controller.signal.aborted).toBe(true);
+  expect(photos.get(one, 'original')).toBeUndefined();
+  read.mockRejectedValueOnce(new api.Denied());
+  const next = new AbortController();
+  await photos.warm(one, ['robson', 'dinner'], 2, next);
+  expect(next.signal.aborted).toBe(true);
+  expect(sign).toHaveBeenCalledTimes(1);
+});
 it.each([
   ['portrait', 900, 1600, unlocked],
   ['square', 1000, 1000, revealed],
@@ -576,6 +705,40 @@ it('aborts a stale media read and scrubs the chapter immediately on a rejected r
   expect(view.queryByDisplayValue('Saved caption')).toBeNull();
   expect(mockPlayer.play).not.toHaveBeenCalled();
 });
+it('buffers an opened scrapbook clip once and waits for Replay before playing', async () => {
+  setChapter('dinner', { ...revealed, photos: [] });
+  const view = render(chapterScreen('dinner', true));
+  const button = await view.findByText('Replay video');
+  await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1));
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(view.queryByText('Loading video…')).toBeNull();
+  fireEvent.press(button);
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  mockPlayer.currentTime = 12;
+  fireEvent.press(view.getByText('Back to scrapbook'));
+  expect(mockPlayer.pause).toHaveBeenCalled();
+  expect(mockPlayer.currentTime).toBe(0);
+  fireEvent.press(view.getByText('Replay video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(2));
+  expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1);
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+
+it('renews a stale buffered clip before replay', async () => {
+  setChapter('dinner', { ...revealed, photos: [] });
+  const view = render(chapterScreen('dinner', true));
+  const button = await view.findByText('Replay video');
+  await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1));
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300001);
+  try {
+    fireEvent.press(button);
+    await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(2));
+    expect(mockPlayer.play).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('renews after a player error at the last position, pauses on exit and ignores late playback', async () => {
   setChapter('dinner', { ...revealed, photos: [] });
   const view = render(chapterScreen('dinner', true));
@@ -596,7 +759,14 @@ it('renews after a player error at the last position, pauses on exit and ignores
     })
   );
   fireEvent.press(view.getByText('Back to scrapbook'));
-  fireEvent.press(view.getByText('Replay video'));
+  // Whether or not the reader had time to preload, exercise an in-flight renewal.
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300001);
+  try {
+    fireEvent.press(view.getByText('Replay video'));
+    expect(sign).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+  }
   mockPlayer.pause.mockClear();
   view.unmount();
   expect(mockPlayer.pause).toHaveBeenCalled();
@@ -835,7 +1005,7 @@ it.each(['head-spa', 'art-gallery', 'robson'] as const)(
     });
     if (id === 'head-spa') await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     expect(view.queryByText('View message')).toBeNull();
-    if (id !== 'head-spa') expect(view.getByText('Open video')).toBeTruthy();
+    if (id !== 'head-spa') expect(view.getByRole('button', { name: 'Open gift' })).toBeTruthy();
     expect(sendPhoto).not.toHaveBeenCalled();
   }
 );
@@ -906,20 +1076,21 @@ it.each([false, true])(
     try {
       setChapter('art-gallery', { ...arrived, ...unlocked });
       const view = render(chapterScreen('art-gallery'));
-      const open = await view.findByText('Open video');
+      fireEvent.press(await view.findByText('View message'));
+      if (!reduced) await view.findByText(/gentle shake/);
+      const open = view.getByRole('button', { name: 'Open gift' });
       setChapter('art-gallery', { ...arrived, ...revealed }, 3);
       fireEvent.press(open);
+      if (!reduced) fireEvent.press(await view.findByText('Skip animation'));
       await view.findByText('From Someone special');
-      if (!reduced) fireEvent(view.getByText('From Someone special'), 'touchStart');
       expect(view.queryByText('Skip animation')).toBeNull();
-      expect(view.queryByText('Play video')).toBeNull();
       expect(setting).toHaveBeenCalled();
-      expect(timing).toHaveBeenCalledTimes(reduced ? 0 : 1);
-      await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
-      fireEvent.press(view.getByText('Continue chapter'));
+      expect(timing.mock.calls.length > 0).toBe(!reduced);
+      await view.findByRole('button', { name: 'Play video' });
+      expect(mockPlayer.play).not.toHaveBeenCalled();
+      fireEvent.press(view.getByText('Continue without video'));
       await view.findByText('Continue without photo');
       expect(view.queryByText('Skip animation')).toBeNull();
-      expect(timing).toHaveBeenCalledTimes(reduced ? 0 : 1);
       expect(visit).toHaveBeenCalledTimes(1);
     } finally {
       timing.mockRestore();
@@ -1200,21 +1371,23 @@ it('stops an active reveal immediately when Reduce Motion changes', async () => 
   try {
     setChapter('art-gallery', { ...arrived, ...unlocked });
     const view = render(chapterScreen('art-gallery'));
-    const open = await view.findByText('Open video');
+    fireEvent.press(await view.findByText('View message'));
+    await view.findByText(/gentle shake/);
+    const open = view.getByRole('button', { name: 'Open gift' });
     setChapter('art-gallery', { ...arrived, ...revealed }, 3);
     fireEvent.press(open);
-    await waitFor(() => expect(timing).toHaveBeenCalledTimes(1));
+    await view.findByText('Skip animation');
     const offset = timing.mock.calls[0][0] as Animated.Value;
     const change = jest.spyOn(offset, 'setValue');
     // Jest infers the final AccessibilityInfo overload (announcementFinished).
     const callbacks = listen.mock.calls as unknown as [string, (enabled: boolean) => void][];
     const event = callbacks.find(([name]) => name === 'reduceMotionChanged');
     expect(event).toBeDefined();
-    act(() => event![1](true));
+    await act(async () => event![1](true));
     expect(change).toHaveBeenCalledWith(0);
     expect(view.queryByText('Skip animation')).toBeNull();
     expect(view.queryByText('Play video')).toBeNull();
-    expect(view.getByText('Continue chapter')).toBeTruthy();
+    expect(view.getByText('Continue without video')).toBeTruthy();
   } finally {
     timing.mockRestore();
   }
@@ -1258,7 +1431,7 @@ it('pauses on each answer, highlights the correct option, then separates the pho
   await v.findByText('Choose photo');
   expect(v.queryByText('Continue without photo')).toBeNull();
   fireEvent.press(v.getByText('View message'));
-  expect(v.getByText('Open video')).toBeTruthy();
+  expect(v.getByRole('button', { name: 'Open gift' })).toBeTruthy();
   expect(visit).toHaveBeenCalledTimes(3);
 });
 it('loads an opened clip paused on revisit, waits for eligibility and retries Done on refresh without needing playback', async () => {
@@ -1330,15 +1503,426 @@ it('keeps the reveal still after a tap during the accessibility check', async ()
   try {
     setChapter('art-gallery', { ...arrived, ...unlocked });
     const view = render(chapterScreen('art-gallery'));
-    const open = await view.findByText('Open video');
+    fireEvent.press(await view.findByText('View message'));
+    const open = view.getByRole('button', { name: 'Open gift' });
     setChapter('art-gallery', { ...arrived, ...revealed }, 3);
     fireEvent.press(open);
     fireEvent(await view.findByText('From Someone special'), 'touchStart');
     expect(setting).toHaveBeenCalled();
     await act(async () => finish(false));
     expect(timing).not.toHaveBeenCalled();
-    expect(view.getByText('Continue chapter')).toBeTruthy();
+    expect(view.getByText('Continue without video')).toBeTruthy();
   } finally {
     timing.mockRestore();
   }
+});
+
+async function wrappedGift(motion = true) {
+  jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValueOnce(!motion);
+  setChapter('art-gallery', { ...arrived, ...unlocked, reveal: revealed.reveal });
+  const v = render(chapterScreen('art-gallery'));
+  fireEvent.press(await v.findByText('View message'));
+  if (motion) await v.findByText(/gentle shake/);
+  else expect(v.getByText('Tap the gift to open it')).toBeTruthy();
+  return v;
+}
+
+it('latches shake and tap once, hides metadata and gates each beat on the authorized snapshot', async () => {
+  jest.useFakeTimers();
+  try {
+    let grant!: (r: { version: number }) => void;
+    visit.mockReturnValueOnce(
+      new Promise((resolve) => {
+        grant = resolve;
+      })
+    );
+    const v = await wrappedGift();
+    const target = v.getByRole('button', { name: 'Open gift' });
+    const shake = mockShake!;
+    act(() => {
+      shake();
+      fireEvent.press(target);
+      shake();
+    });
+    expect(mockShake).toBeUndefined();
+    expect(visit).toHaveBeenCalledTimes(1);
+    act(() => jest.advanceTimersByTime(2500));
+    expect(v.getByText('Opening your message…')).toBeTruthy();
+    expect(renderedContent(v)).not.toContain('Someone special');
+    expect(sign).not.toHaveBeenCalled();
+    setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+    await act(async () => grant({ version: 3 }));
+    act(() => jest.advanceTimersByTime(550));
+    expect(renderedContent(v)).not.toContain('Someone special');
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1);
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(v.getByText('From Someone special')).toBeTruthy();
+    expect(v.queryByRole('button', { name: 'Play video' })).toBeNull();
+    expect(v.getByText('Skip animation')).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(v.getByRole('button', { name: 'Play video' })).toBeEnabled();
+    expect(v.getByText('Skip animation')).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(v.queryByText('Skip animation')).toBeNull();
+    expect(v.getByText('Continue without video')).toBeTruthy();
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    expect(visit.mock.calls).toEqual([[one, 'art-gallery', { action: 'open' }]]);
+    v.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('offers an explicit retry after a rejected open and never rearms the sensor on its own', async () => {
+  visit.mockRejectedValueOnce(new Error('network'));
+  const v = await wrappedGift();
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  const retry = await v.findByRole('button', { name: 'Retry opening gift' });
+  expect(mockShake).toBeUndefined();
+  expect(renderedContent(v)).not.toContain('Someone special');
+  expect(sign).not.toHaveBeenCalled();
+  setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+  fireEvent.press(retry);
+  fireEvent.press(await v.findByText('Skip animation'));
+  await v.findByRole('button', { name: 'Play video' });
+  expect(visit).toHaveBeenCalledTimes(2);
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+});
+it('refreshes a lost receipt read without posting another Open or leaking a name', async () => {
+  const v = await wrappedGift(false);
+  read.mockRejectedValueOnce(new Error('reconnect'));
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  const refresh = await v.findByRole('button', { name: 'Refresh message' });
+  expect(sign).not.toHaveBeenCalled();
+  expect(renderedContent(v)).not.toContain('Someone special');
+  setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+  fireEvent.press(refresh);
+  await v.findByRole('button', { name: 'Play video' });
+  expect(visit).toHaveBeenCalledTimes(1);
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+});
+it('discards a late open on Back and denies a subsequent revoked open without revealing the sender', async () => {
+  let resolve!: (r: { version: number }) => void;
+  visit.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  const v = await wrappedGift();
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  fireEvent.press(v.getByText('Back'));
+  await act(async () => resolve({ version: 3 }));
+  expect(v.getByText('View message')).toBeTruthy();
+  expect(mockShake).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  visit.mockRejectedValueOnce(new api.Denied());
+  fireEvent.press(v.getByText('View message'));
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  await v.findByText(/isn’t available/);
+  expect(renderedContent(v)).not.toContain('Someone special');
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it('pauses on background, cancels the lift and restores an authorized paused visit', async () => {
+  const listeners = jest.mocked(AppState.addEventListener);
+  const v = await wrappedGift();
+  const state = listeners.mock.calls.find(([kind]) => kind === 'change')![1];
+  setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  await v.findByText('Skip animation');
+  act(() => state('background'));
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(renderedContent(v)).not.toContain('Someone special');
+  expect(mockShake).toBeUndefined();
+  act(() => state('active'));
+  await v.findByRole('button', { name: 'Play video' });
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(visit).toHaveBeenCalledTimes(1);
+  act(() => state('background'));
+  expect(mockPlayer.pause).toHaveBeenCalled();
+  expect(mockEvents.has('playToEnd')).toBe(false);
+});
+
+it('resumes an interrupted stream, ignores non-end events, keeps Replay and continues only on request', async () => {
+  const v = await wrappedGift(false);
+  setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+  fireEvent.press(v.getByRole('button', { name: 'Open gift' }));
+  const play = await v.findByRole('button', { name: 'Play video' });
+  act(() => mockEvents.get('playToEnd')!(undefined));
+  expect(v.queryByText('Continue chapter')).toBeNull();
+  fireEvent.press(play);
+  act(() => {
+    mockEvents.get('timeUpdate')!({ currentTime: 18 });
+    mockEvents.get('statusChange')!({ status: 'loading' });
+    mockEvents.get('statusChange')!({ status: 'error' });
+  });
+  expect(v.queryByText('Continue chapter')).toBeNull();
+  expect(v.getByText('Continue without video')).toBeTruthy();
+  fireEvent.press(v.getByText('Retry playback'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(2));
+  expect(mockPlayer.currentTime).toBe(18);
+  expect(sign).toHaveBeenCalledTimes(2);
+  act(() => mockVideo.onFullscreenEnter());
+  const finish = mockEvents.get('playToEnd')!;
+  act(() => {
+    finish(undefined);
+    finish(undefined);
+  });
+  expect(mockVideo.nativeControls).toBe(true);
+  expect(v.queryByRole('button', { name: 'Replay video' })).toBeNull();
+  act(() => mockVideo.onFullscreenExit());
+  expect(v.getAllByText('Continue chapter')).toHaveLength(1);
+  fireEvent.press(v.getByRole('button', { name: 'Replay video' }));
+  expect(mockPlayer.replay).toHaveBeenCalledTimes(1);
+  fireEvent.press(v.getByText('Continue chapter'));
+  await v.findByText('Continue without photo');
+  expect(visit).toHaveBeenCalledTimes(1);
+  expect(mockEvents.has('playToEnd')).toBe(false);
+});
+it('keeps a first scrapbook visit immediate, paused and reversible', async () => {
+  setChapter('art-gallery', { ...arrived, ...unlocked });
+  const v = render(chapterScreen('art-gallery', true));
+  const button = await v.findByText('Open video');
+  setChapter('art-gallery', { ...arrived, ...revealed }, 3);
+  fireEvent.press(button);
+  await v.findByText('From Someone special');
+  await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1));
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(v.getByText('Back to scrapbook')));
+  expect(v.getByText('All pages')).toBeTruthy();
+  expect(visit).toHaveBeenCalledTimes(1);
+});
+
+const dinnerMessage = {
+  ...revealed.reveal,
+  sender: 'Jack',
+  letter: 'One quiet moment.\nA page to keep.\nWith love.',
+};
+const dinnerOpened = { ...revealed, photos: [], reveal: dinnerMessage };
+async function dinnerInvitation(reduced = false) {
+  jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValueOnce(reduced);
+  setChapter('dinner', {
+    ...unlocked,
+    photos: [],
+    reveal: dinnerMessage,
+    video: { ...stamp, source: 'finale_override' },
+  });
+  const v = render(chapterScreen('dinner'));
+  await v.findByText('Open my final capsule');
+  await act(async () => {
+    fireEvent(v.getByTestId('dinner-invitation'), 'layout', {
+      nativeEvent: { layout: { width: 345, height: 600, x: 0, y: 0 } },
+    });
+  });
+  fireEvent(v.getByTestId('dinner-envelope', { includeHiddenElements: true }), 'layout', {
+    nativeEvent: { layout: { width: 193, height: 120, x: 76, y: 77 } },
+  });
+  return v;
+}
+function measureLetter(v: ReturnType<typeof render>, height = 462) {
+  fireEvent(v.getByTestId('dinner-paper', { includeHiddenElements: true }), 'layout', {
+    nativeEvent: { layout: { width: 345, height, x: 0, y: 67 } },
+  });
+}
+
+it('shares one dinner open across the envelope and CTA, measures only a confirmed letter and never plays on animation completion', async () => {
+  jest.useFakeTimers();
+  try {
+    const v = await dinnerInvitation();
+    let grant!: (r: { version: number }) => void;
+    visit.mockReturnValueOnce(
+      new Promise((resolve) => {
+        grant = resolve;
+      })
+    );
+    const cta = v.getByText('Open my final capsule');
+    const envelope = v.getByTestId('dinner-envelope', { includeHiddenElements: true });
+    act(() => {
+      fireEvent.press(envelope);
+      fireEvent.press(cta);
+      fireEvent.press(envelope);
+    });
+    expect(visit.mock.calls).toEqual([[one, 'dinner', { action: 'open' }]]);
+    act(() => jest.advanceTimersByTime(3100));
+    expect(renderedContent(v)).not.toMatch(/One quiet moment|From Jack/);
+    expect(v.getByText('Dinner together')).toBeTruthy();
+    expect(v.queryByText('Skip animation')).toBeNull();
+    setChapter('dinner', dinnerOpened, 3);
+    await act(async () => grant({ version: 3 }));
+    measureLetter(v);
+    act(() => jest.advanceTimersByTime(1550));
+    expect(v.getByText('Skip animation')).toBeTruthy();
+    expect(v.queryByText('Play video')).toBeNull();
+    expect(v.queryByText('One quiet moment.')).toBeNull();
+    act(() => jest.advanceTimersByTime(1250));
+    expect(v.getByText('From Jack')).toBeTruthy();
+    expect(v.getByText('A page to keep.')).toBeTruthy();
+    expect(v.getByText('With love.')).toBeTruthy();
+    expect(v.getByText('Play video')).toBeEnabled();
+    expect(v.queryByText('Skip animation')).toBeNull();
+    expect(visit).toHaveBeenCalledTimes(1);
+    expect(sign).not.toHaveBeenCalled();
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    v.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each(['skip', 'background', 'reduce', 'still'] as const)(
+  'settles dinner on %s without replaying the fold or signing the video',
+  async (mode) => {
+    jest.useFakeTimers();
+    try {
+      const v = await dinnerInvitation(mode === 'still');
+      setChapter('dinner', dinnerOpened, 3);
+      await act(async () => fireEvent.press(v.getByText('Open my final capsule')));
+      if (mode !== 'still') {
+        measureLetter(v, 2000);
+        act(() => jest.advanceTimersByTime(1690));
+        const skip = v.getByText('Skip animation');
+        if (mode === 'skip') fireEvent.press(skip);
+        if (mode === 'background') {
+          const change = jest
+            .mocked(AppState.addEventListener)
+            .mock.calls.find(([kind]) => kind === 'change')![1];
+          act(() => change('background'));
+          expect(renderedContent(v)).not.toContain('One quiet moment.');
+          act(() => change('active'));
+          await act(async () => jest.advanceTimersByTime(0));
+        }
+        if (mode === 'reduce') {
+          const callbacks = jest.mocked(AccessibilityInfo.addEventListener).mock
+            .calls as unknown as [string, (setting: boolean) => void][];
+          act(() => callbacks.find(([event]) => event === 'reduceMotionChanged')![1](true));
+        }
+      }
+      expect(v.getByText('One quiet moment.')).toBeVisible();
+      expect(v.getByText('Play video')).toBeEnabled();
+      expect(v.queryByText('Skip animation')).toBeNull();
+      act(() => jest.advanceTimersByTime(3100));
+      expect(visit).toHaveBeenCalledTimes(1);
+      expect(sign).not.toHaveBeenCalled();
+      expect(mockPlayer.play).not.toHaveBeenCalled();
+      v.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);
+it('keeps the dinner photo action and an explicit retry on failure, then reconciles a failed read without opening twice', async () => {
+  const v = await dinnerInvitation(true);
+  visit.mockRejectedValueOnce(new Error('failed'));
+  fireEvent.press(v.getByText('Open my final capsule'));
+  const retry = await v.findByText('Retry opening capsule');
+  expect(v.getByText('Dinner together')).toBeTruthy();
+  expect(renderedContent(v)).not.toContain('One quiet moment.');
+  read.mockRejectedValueOnce(new Error('refresh failed'));
+  fireEvent.press(retry);
+  const refresh = await v.findByText('Refresh final capsule');
+  expect(renderedContent(v)).not.toContain('One quiet moment.');
+  setChapter('dinner', dinnerOpened, 3);
+  fireEvent.press(refresh);
+  await v.findByText('A page to keep.');
+  expect(visit).toHaveBeenCalledTimes(2);
+  expect(sign).not.toHaveBeenCalled();
+});
+it('leaves an in-flight dinner opening for the photo page and discards the late response', async () => {
+  const v = await dinnerInvitation();
+  let grant!: (r: { version: number }) => void;
+  visit.mockReturnValueOnce(
+    new Promise((resolve) => {
+      grant = resolve;
+    })
+  );
+  fireEvent.press(v.getByText('Open my final capsule'));
+  fireEvent.press(v.getByText('Dinner together'));
+  await act(async () => grant({ version: 3 }));
+  expect(v.getByText('All pages')).toBeTruthy();
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(sign).not.toHaveBeenCalled();
+});
+it('checks dinner at the exact boundary after location denial with no earlier stops', async () => {
+  jest.useFakeTimers();
+  try {
+    const before = {
+      ...base,
+      now: '2026-12-21T03:14:59Z',
+      nextBoundary: '2026-12-21T03:15:00Z',
+      gpsBypass: true,
+      chapters: { dinner: { pin: { radiusM: 150 } } },
+    };
+    read.mockResolvedValue(before);
+    visit.mockRejectedValueOnce(new api.LocationError('GPS denied'));
+    const v = render(chapterScreen('dinner'));
+    await act(async () => jest.advanceTimersByTime(0));
+    await act(async () => fireEvent.press(v.getByText('Check arrival')));
+    expect(v.getByText('GPS denied')).toBeTruthy();
+    expect(v.queryByTestId('dinner-envelope')).toBeNull();
+    expect(visit).toHaveBeenCalledWith(one, 'dinner', { action: 'arrive', radius: 150 });
+    setChapter('dinner', { ...unlocked, video: { ...stamp, source: 'time' } });
+    await act(async () => jest.advanceTimersByTime(1000));
+    expect(v.getByText('Open my final capsule')).toBeEnabled();
+    expect(visit).toHaveBeenCalledTimes(1);
+    v.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it.each([1, 60])('keeps every native line of a %i-line dinner letter on revisit', async (n) => {
+  const lines = Array.from({ length: n }, (_, i) => 'Line ' + (i + 1));
+  setChapter('dinner', { ...dinnerOpened, reveal: { ...dinnerMessage, letter: lines.join('\n') } });
+  const v = render(chapterScreen('dinner'));
+  await v.findByText(lines[n - 1]);
+  expect(v.getAllByText(/^Line /)).toHaveLength(n);
+  expect(v.getByText('Play video')).toBeEnabled();
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(sign).not.toHaveBeenCalled();
+  expect(visit).not.toHaveBeenCalled();
+});
+
+it('settles on the authorized text if measurement never arrives, with video still paused', async () => {
+  jest.useFakeTimers();
+  try {
+    const v = await dinnerInvitation();
+    setChapter('dinner', dinnerOpened, 3);
+    await act(async () => fireEvent.press(v.getByText('Open my final capsule')));
+    act(() => jest.advanceTimersByTime(500));
+    expect(v.getByText('One quiet moment.')).toBeVisible();
+    expect(v.getByText('Play video')).toBeVisible();
+    expect(sign).not.toHaveBeenCalled();
+    v.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it('keeps a granted video playable when the response has no letter', async () => {
+  const v = await dinnerInvitation();
+  setChapter('dinner', revealed, 3);
+  fireEvent.press(v.getByText('Open my final capsule'));
+  expect(await v.findByText('Play video')).toBeVisible();
+  expect(v.queryByText('Skip animation')).toBeNull();
+  expect(sign).not.toHaveBeenCalled();
+});
+it('removes the invitation and all private text on dinner access revocation', async () => {
+  const v = await dinnerInvitation();
+  visit.mockRejectedValueOnce(new api.Denied());
+  fireEvent.press(v.getByText('Open my final capsule'));
+  await v.findByText(/isn’t available/);
+  expect(renderedContent(v)).not.toMatch(
+    /From Jack|One quiet moment|Open my final capsule|Play video/
+  );
+  expect(sign).not.toHaveBeenCalled();
 });

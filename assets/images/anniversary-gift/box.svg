@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="245" viewBox="0 0 210 245">
+  <defs>
+    <linearGradient id="paper" x2=".22" y2="1">
+      <stop stop-color="#ad462f"/><stop offset=".38" stop-color="#d66a4c"/>
+      <stop offset="1" stop-color="#b9533c"/>
+    </linearGradient>
+    <linearGradient id="satin">
+      <stop stop-color="#c67f3f"/><stop offset=".08" stop-color="#ffe8b1"/>
+      <stop offset=".28" stop-color="#ffedbe"/><stop offset=".83" stop-color="#f5c883"/>
+      <stop offset=".95" stop-color="#ffe7ab"/><stop offset="1" stop-color="#e39b53"/>
+    </linearGradient>
+    <linearGradient id="shade" x2="0" y2="1">
+      <stop stop-color="#622419" stop-opacity=".58"/><stop offset="1" stop-color="#622419" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="print" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M5 6q.5 4 3.6 4.5Q5.5 11 5 15q-.5-4-3.6-4.5Q4.5 10 5 6" fill="#ffd498" opacity=".38"/>
+      <circle cx="23" cy="28" r="1.1" fill="#ffe9bd" opacity=".5"/>
+    </pattern>
+  </defs>
+  <rect x="31" y="106" width="148" height="113" rx="8" fill="#923624"/>
+  <rect x="31" y="106" width="148" height="111" rx="7" fill="url(#paper)"/>
+  <path fill="url(#print)" d="M33 120h143v94H33z"/>
+  <path d="M32 114v96q0 6 7 6" stroke="#ff9970" stroke-width="1.5" opacity=".66" fill="none"/>
+  <path d="M177 117v92q0 7-7 7" stroke="#a6412d" stroke-width="3" fill="none" opacity=".45"/>
+  <rect x="32" y="105" width="146" height="10" rx="4" fill="#732e26"/>
+  <rect x="35" y="106" width="140" height="3" rx="1.5" fill="#ffa76f"/>
+  <path d="M92 115h28v103H92z" opacity=".24" fill="#742d17"/>
+  <path d="M93 114h24v105H93z" fill="url(#satin)"/>
+  <path d="M97 118v99m16-99v99" fill="none" stroke="#e6a14d" stroke-width=".8" opacity=".68"/>
+  <path fill="url(#shade)" d="M31 115h148v26H31z"/>
+  <path d="M31 118h148v6l-148 4z" fill="#542019" opacity=".18"/>
+</svg>
