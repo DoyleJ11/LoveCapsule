@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Image, View } from 'react-native';
+import { Image, Platform, View } from 'react-native';
 
 import type { Discovery, AdventureChapter } from '../../types/adventure';
 import { Denied, LocationError, read, sharedBook, visit, type Visit } from './api';
 import { Button, Copy, Heading, Label, Display, Note, Notice, Page, styles } from './cards';
 import { AccessNotice } from './AccessNotice';
 import { PhotoCard } from './PhotoCard';
+import { useScrapbookPhotos } from './photoMemory';
 import { Memories } from './Memories';
 import { DinnerLetter } from './DinnerLetter';
 import { FriendGift } from './FriendGift';
@@ -39,6 +40,14 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     defaultBook: boolean;
   }>();
   const book = shared || (choice?.defaultBook === defaultBook ? choice.book : defaultBook);
+  useScrapbookPhotos(
+    run,
+    !chapterId && book && focused && active && !offline && status?.beganAt
+      ? status.chapters
+      : undefined,
+    status?.version,
+    locked
+  );
   const [quizFinished, finishQuiz] = useState(false);
   const [busy, setBusy] = useState<Visit['action']>();
   const [error, setError] = useState('');
@@ -132,6 +141,16 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     chapter?.canOpen && chapter.openedAt && chapter.video ? chapter.reveal : undefined;
   const finale = chapterId === 'dinner';
   const videoPage = !!revealed && (replaying || (!book && !activity && !finale));
+  // Let the photos on a scrapbook page start first. A quick tap skips this
+  // delay, and leaving the page always disposes of its private stream.
+  const [prepared, setPrepared] = useState<string>();
+  const replayId = focused && active && book && !offline ? revealed?.id : undefined;
+  useEffect(() => {
+    setPrepared(undefined);
+    if (!replayId) return;
+    const timer = setTimeout(() => setPrepared(replayId), 300);
+    return () => clearTimeout(timer);
+  }, [replayId]);
   const letter = !!revealed && finale && !book && !videoPage;
   const completion = useCompletion(sync, chapterId, chapter, videoPage, lastSync);
   useEffect(() => {
@@ -198,6 +217,16 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   ) : undefined;
   const begin = !status?.beganAt;
   const index = !chapterId && !book && !begin;
+  const warmMap =
+    !!status &&
+    begin &&
+    !preview &&
+    !shared &&
+    !chapterId &&
+    focused &&
+    active &&
+    !offline &&
+    Platform.OS === 'ios';
   const entering = index && focused && active && !offline && status?.chapters ? entry : undefined;
   const skip = { title: 'Skip', accessibilityLabel: 'Skip animation', onPress: settle };
   const exitToStops = () => {
@@ -286,12 +315,23 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     }
   };
   if (locked && !status) return <AccessNotice revoked retry={goRefresh} close={back} />;
+  const welcome =
+    begin && status && !shared ? (
+      <Welcome
+        intro={status.intro}
+        busy={busy === 'begin'}
+        begin={(entrance) => {
+          if (active && focused) void act({ action: 'begin' }, entrance);
+        }}
+        retry={acknowledged && !busy ? goRefresh : undefined}
+      />
+    ) : null;
   return (
     <Page
       title={begin && !shared ? 'LoveCapsule' : title}
       left={begin && !shared ? undefined : entering && !list ? skip : left}
       right={begin && !shared ? undefined : right}
-      edge={index}
+      edge={index || warmMap}
       refresh={goRefresh}
       resetKey={[
         book,
@@ -319,7 +359,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
 
           {offline ? <Button title="Retry connection" onPress={goRefresh} /> : null}
         </View>
-      ) : begin ? (
+      ) : begin && !warmMap ? (
         shared ? (
           <View style={styles.middle}>
             <Heading center>Our scrapbook</Heading>
@@ -327,23 +367,21 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
             <Button title="Back to sessions" quiet onPress={back} />
           </View>
         ) : (
-          <Welcome
-            intro={status.intro}
-            busy={busy === 'begin'}
-            begin={(entrance) => {
-              if (active && focused) void act({ action: 'begin' }, entrance);
-            }}
-            retry={acknowledged && !busy ? goRefresh : undefined}
-          />
+          welcome
         )
-      ) : !status.chapters ? (
+      ) : !status.chapters && !warmMap ? (
         <Copy>This stop isn’t available. Refresh to try again.</Copy>
       ) : !chapterId ? (
         book ? (
-          <BookIndex chapters={status.chapters} shared={shared} open={(id) => open(id, true)} />
+          <BookIndex
+            chapters={status.chapters ?? {}}
+            shared={shared}
+            open={(id) => open(id, true)}
+          />
         ) : (
           <Stops
-            chapters={status.chapters}
+            welcome={warmMap ? welcome : undefined}
+            chapters={warmMap ? {} : (status.chapters ?? {})}
             entry={entering}
             finish={settle}
             open={(id) => {
@@ -535,33 +573,38 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               ) : null}
             </>
           ) : null}
-          {!friendSurface && revealed && videoPage ? (
+          {!friendSurface && revealed && (videoPage || (replayId && prepared === replayId)) ? (
             <>
-              <View style={styles.group}>
-                <Label>{name}</Label>
-                <Display size={38}>{sender}</Display>
-              </View>
+              {videoPage ? (
+                <View style={styles.group}>
+                  <Label>{name}</Label>
+                  <Display size={38}>{sender}</Display>
+                </View>
+              ) : null}
               {sync.visible ? (
                 <Player
                   key={revealed.id}
                   run={run}
                   id={revealed.id}
                   deny={deny}
-                  manual={friend && !playRequested}
+                  preloadOnly={!videoPage}
+                  manual={friend && !book && !playRequested}
                   start={playRequested && replaying}
                 />
               ) : null}
-              <Button
-                variant="primary"
-                title={
-                  replaying && finale && revealed.letter
-                    ? 'Back to letter'
-                    : replaying && book
-                      ? 'Back to scrapbook'
-                      : 'Continue chapter'
-                }
-                onPress={continueChapter}
-              />
+              {videoPage ? (
+                <Button
+                  variant="primary"
+                  title={
+                    replaying && finale && revealed.letter
+                      ? 'Back to letter'
+                      : replaying && book
+                        ? 'Back to scrapbook'
+                        : 'Continue chapter'
+                  }
+                  onPress={continueChapter}
+                />
+              ) : null}
             </>
           ) : null}
           {revealed && !videoPage && !find && (book || activity) ? (

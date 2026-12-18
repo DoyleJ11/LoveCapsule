@@ -1,13 +1,11 @@
 type Vector = { x: number; y: number; z: number };
-type Axis = keyof Vector;
-type Peak = { time: number; axis: Axis; direction: number };
+type Peak = { time: number; unit: Vector };
 
 export type ShakeFilter = {
   gravity: Vector;
   start: number;
   last: number;
   peak?: Peak;
-  quiet: boolean;
   opened: boolean;
 };
 
@@ -20,7 +18,6 @@ export function sampleShake(previous: ShakeFilter | null, a: Vector, now: number
       gravity: { x: a.x, y: a.y, z: a.z },
       start: now,
       last: now,
-      quiet: true,
       opened: false,
     };
   }
@@ -35,32 +32,27 @@ export function sampleShake(previous: ShakeFilter | null, a: Vector, now: number
     last: now,
     start,
     opened: previous.opened,
-    quiet: previous.quiet,
     peak: previous.peak,
   };
   if (now - start < 550 || previous.opened) return next;
-  const axis: Axis =
-    Math.abs(x) > Math.abs(y)
-      ? Math.abs(x) > Math.abs(z)
-        ? 'x'
-        : 'z'
-      : Math.abs(y) > Math.abs(z)
-        ? 'y'
-        : 'z';
-  const value = a[axis] - gravity[axis];
-  if (Math.abs(value) < 3) next.quiet = true;
-  // A changing orientation can produce a high-pass residual but its raw
-  // magnitude stays close to 1g. Require a distinct impulse and a lull.
+  // A hand can reverse between two samples, without ever sampling a lull.
+  // Compare the full impulse so a diagonal shake can change dominant axes.
+  const impulse = Math.sqrt(x * x + y * y + z * z);
   const strength = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
-  if (!next.quiet || Math.abs(value) < 6.3 || Math.abs(strength - 9.81) < 1.15) return next;
-  next.quiet = false;
-  const direction = Math.sign(value);
+  if (impulse < 5 || Math.abs(strength - 9.81) < 0.85) return next;
+  const unit = { x: x / impulse, y: y / impulse, z: z / impulse };
   const peak = previous.peak;
-  if (peak && now - peak.time < 250) return next;
-  if (peak && now - peak.time <= 700 && axis === peak.axis && direction === -peak.direction) {
+  // Reject the immediate rebound of a single knock. A normal back-and-forth
+  // can reverse well before the old 250 ms cutoff.
+  if (peak && now - peak.time < 90) return next;
+  if (
+    peak &&
+    now - peak.time <= 700 &&
+    unit.x * peak.unit.x + unit.y * peak.unit.y + unit.z * peak.unit.z < -0.65
+  ) {
     next.opened = true;
   } else {
-    next.peak = { time: now, axis, direction };
+    next.peak = { time: now, unit };
   }
   return next;
 }

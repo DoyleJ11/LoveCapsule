@@ -88,6 +88,7 @@ const sheet = StyleSheet.create({
   pill: { borderRadius: 24, paddingHorizontal: 16 },
 });
 type Props = {
+  welcome?: ReactNode;
   chapters: Partial<Record<AdventureChapter, AdventureVisit>>;
   open: (id: AdventureChapter) => void;
   entry?: Entry;
@@ -119,7 +120,25 @@ const hints: Record<AdventureChapter, string> = {
   robson: 'Let’s recreate our photo on the ice. Check in when you get to the rink.',
   dinner: 'Check in at dinner or come back at 8:15 PM Vancouver time.',
 };
-export function Stops({ chapters, open, list, showList, selected, select, entry, finish }: Props) {
+// Prepare MapKit over the public metro area while the welcome is visible.
+// Only the authorized chapter response supplies the route and exact viewport.
+const metroVancouver = {
+  latitude: 49.16,
+  longitude: -123,
+  latitudeDelta: 0.5,
+  longitudeDelta: 0.6,
+};
+export function Stops({
+  chapters,
+  open,
+  list,
+  showList,
+  selected,
+  select,
+  entry,
+  finish,
+  welcome,
+}: Props) {
   const c = useColors(),
     stack = useStacked(),
     { height } = useWindowDimensions();
@@ -140,6 +159,7 @@ export function Stops({ chapters, open, list, showList, selected, select, entry,
   );
   const pier = pins.find((p) => p.id === 'white-rock')?.visit.pin;
   const map = useRef<MapView>(null);
+  const [warmed] = useState(!!welcome);
   const motion = useMapEntry(map, entry, pier, !!pins.length && !list && !expanded, finish);
   const show = (broken = false) => (
     <Animated.View style={motion.list}>
@@ -186,8 +206,8 @@ export function Stops({ chapters, open, list, showList, selected, select, entry,
       </View>
     </Animated.View>
   );
-  if (!pins.length || list || expanded) return show(!pins.length);
-  const { id, visit } =
+  if (!welcome && (!pins.length || list || expanded)) return show(!pins.length);
+  const current =
     pins.find((p) => p.id === (selected ?? local)) ??
     pins.find((p) => !p.visit.completion && !p.visit.bonus) ??
     pins[0];
@@ -195,122 +215,142 @@ export function Stops({ chapters, open, list, showList, selected, select, entry,
     lng = pins.map((p) => p.visit.pin.lng);
   const center = (a: number[]) => (Math.max(...a) + Math.min(...a)) / 2;
   const span = (a: number[]) => Math.max(0.008, (Math.max(...a) - Math.min(...a)) * 1.75);
+  const region = welcome
+    ? metroVancouver
+    : {
+        latitude: center(lat),
+        longitude: center(lng),
+        latitudeDelta: span(lat),
+        longitudeDelta: span(lng),
+      };
   return (
-    <MapFallback key={attempt} fallback={show(true)}>
-      <View style={styles.edge}>
-        <View style={[styles.edge, { minHeight: Math.max(285, height - 458) }]}>
-          <Animated.View
-            pointerEvents="box-none"
-            style={[overlay ? sheet.float : [styles.nav, sheet.toolbar], motion.controls]}
-          >
-            <View style={[sheet.counter, sheet.shadow, { backgroundColor: c.surface }]}>
-              <Copy style={styles.strong}>
-                {done} of {main.length} stops
-              </Copy>
-              <Meter total={main.length} value={done} />
-            </View>
-            <Button
-              title="List"
-              icon="list"
-              style={[sheet.pill, sheet.shadow, { backgroundColor: c.surface }]}
-              compact
-              onPress={showList ?? (() => expand(true))}
-            />
-          </Animated.View>
-          <MapView
-            ref={map}
-            onMapReady={entry ? motion.onReady : undefined}
-            onLayout={entry ? motion.onLayout : undefined}
-            onPanDrag={entry ? finish : undefined}
-            onTouchStart={entry ? finish : undefined}
-            style={sheet.map}
-            mapPadding={{ top: 0, left: 0, right: 0, bottom: 24 }}
-            initialRegion={{
-              latitude: center(lat),
-              longitude: center(lng),
-              latitudeDelta: span(lat),
-              longitudeDelta: span(lng),
-            }}
-            showsUserLocation={false}
-            showsMyLocationButton={false}
-            rotateEnabled={false}
-            toolbarEnabled={false}
-          >
-            {pins.map(({ id: key, visit: p }, index) => {
-              const active = id === key,
-                fill = active ? c.primaryAction : p.completion ? '#3D405B' : 'white';
-              return (
-                <Marker
-                  key={key}
-                  identifier={key}
-                  coordinate={{ latitude: p.pin.lat, longitude: p.pin.lng }}
-                  title={p.order + ' · ' + titles[key]}
-                  zIndex={active ? 10 : 1}
-                  accessibilityLabel={titles[key] + ', ' + progress(p)}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    if (entry) finish?.();
-                    (select ?? pick)(key);
-                  }}
-                >
-                  {/* MapKit measures the outer annotation for positioning and hit testing. */}
-                  <View collapsable={false} style={sheet.pin}>
-                    <Animated.View style={[sheet.pin, motion.pin(key === 'white-rock', index)]}>
-                      <View
-                        style={[
-                          sheet.dot,
-                          sheet.shadow,
-                          active && sheet.selected,
-                          {
-                            backgroundColor: fill,
-                            borderColor: active || p.completion ? white : ink,
-                          },
-                        ]}
-                      >
-                        <Animated.Text
-                          maxFontSizeMultiplier={1.25}
+    <>
+      <MapFallback key={attempt} fallback={welcome ? null : show(true)}>
+        <View
+          style={welcome ? StyleSheet.absoluteFill : styles.edge}
+          pointerEvents={welcome ? 'none' : 'auto'}
+          accessibilityElementsHidden={!!welcome}
+          importantForAccessibility={welcome ? 'no-hide-descendants' : 'auto'}
+        >
+          <View style={[styles.edge, { minHeight: Math.max(285, height - 458) }]}>
+            {!welcome && (
+              <Animated.View
+                pointerEvents="box-none"
+                style={[overlay ? sheet.float : [styles.nav, sheet.toolbar], motion.controls]}
+              >
+                <View style={[sheet.counter, sheet.shadow, { backgroundColor: c.surface }]}>
+                  <Copy style={styles.strong}>
+                    {done} of {main.length} stops
+                  </Copy>
+                  <Meter total={main.length} value={done} />
+                </View>
+                <Button
+                  title="List"
+                  icon="list"
+                  style={[sheet.pill, sheet.shadow, { backgroundColor: c.surface }]}
+                  compact
+                  onPress={showList ?? (() => expand(true))}
+                />
+              </Animated.View>
+            )}
+            <MapView
+              ref={map}
+              onMapReady={motion.onReady}
+              onLayout={motion.onLayout}
+              onPanDrag={entry ? finish : undefined}
+              onTouchStart={entry ? finish : undefined}
+              style={sheet.map}
+              mapPadding={{ top: 0, left: 0, right: 0, bottom: 24 }}
+              initialRegion={warmed ? undefined : region}
+              region={warmed ? region : undefined}
+              showsUserLocation={false}
+              showsMyLocationButton={false}
+              rotateEnabled={false}
+              toolbarEnabled={false}
+            >
+              {pins.map(({ id: key, visit: p }, index) => {
+                const active = current?.id === key,
+                  fill = active ? c.primaryAction : p.completion ? '#3D405B' : 'white';
+                return (
+                  <Marker
+                    key={key}
+                    identifier={key}
+                    coordinate={{ latitude: p.pin.lat, longitude: p.pin.lng }}
+                    title={p.order + ' · ' + titles[key]}
+                    zIndex={active ? 10 : 1}
+                    accessibilityLabel={titles[key] + ', ' + progress(p)}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      if (entry) finish?.();
+                      (select ?? pick)(key);
+                    }}
+                  >
+                    {/* MapKit measures the outer annotation for positioning and hit testing. */}
+                    <View collapsable={false} style={sheet.pin}>
+                      <Animated.View style={[sheet.pin, motion.pin(key === 'white-rock', index)]}>
+                        <View
                           style={[
-                            sheet.number,
-                            key === 'white-rock' && motion.number,
-                            { color: active || p.completion ? white : ink },
-                          ]}
-                        >
-                          {p.order}
-                        </Animated.Text>
-                      </View>
-                      {p.completion || p.bonus ? (
-                        <Text
-                          allowFontScaling={false}
-                          style={[
-                            sheet.badge,
+                            sheet.dot,
+                            sheet.shadow,
+                            active && sheet.selected,
                             {
-                              backgroundColor: p.completion ? ink : c.primaryAction,
-                              borderColor: white,
+                              backgroundColor: fill,
+                              borderColor: active || p.completion ? white : ink,
                             },
                           ]}
                         >
-                          {p.completion ? '✓' : '★'}
-                        </Text>
-                      ) : null}
-                    </Animated.View>
-                  </View>
-                </Marker>
-              );
-            })}
-          </MapView>
-          {entry && !motion.ready ? (
-            <View style={[StyleSheet.absoluteFill, sheet.loading]} pointerEvents="none">
-              <ActivityIndicator color={c.link} accessibilityLabel="Loading map" />
-            </View>
-          ) : null}
+                          <Animated.Text
+                            maxFontSizeMultiplier={1.25}
+                            style={[
+                              sheet.number,
+                              key === 'white-rock' && motion.number,
+                              { color: active || p.completion ? white : ink },
+                            ]}
+                          >
+                            {p.order}
+                          </Animated.Text>
+                        </View>
+                        {p.completion || p.bonus ? (
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              sheet.badge,
+                              {
+                                backgroundColor: p.completion ? ink : c.primaryAction,
+                                borderColor: white,
+                              },
+                            ]}
+                          >
+                            {p.completion ? '✓' : '★'}
+                          </Text>
+                        ) : null}
+                      </Animated.View>
+                    </View>
+                  </Marker>
+                );
+              })}
+            </MapView>
+            {entry && !motion.ready ? (
+              <View style={[StyleSheet.absoluteFill, sheet.loading]} pointerEvents="none">
+                <ActivityIndicator color={c.link} accessibilityLabel="Loading map" />
+              </View>
+            ) : null}
+          </View>
+          {current ? (
+            <Animated.View style={[sheet.panel, motion.controls, { backgroundColor: c.surface }]}>
+              <Heading large>{titles[current.id]}</Heading>
+              <Copy style={styles.personal}>{current.visit.mapHint ?? hints[current.id]}</Copy>
+              <Button title="View chapter" variant="primary" onPress={() => open(current.id)} />
+            </Animated.View>
+          ) : (
+            <View style={sheet.panel} />
+          )}
+          {entry ? <WelcomeOverlay entry={entry} motion={motion} /> : null}
         </View>
-        <Animated.View style={[sheet.panel, motion.controls, { backgroundColor: c.surface }]}>
-          <Heading large>{titles[id]}</Heading>
-          <Copy style={styles.personal}>{visit.mapHint ?? hints[id]}</Copy>
-          <Button title="View chapter" variant="primary" onPress={() => open(id)} />
-        </Animated.View>
-        {entry ? <WelcomeOverlay entry={entry} motion={motion} /> : null}
-      </View>
-    </MapFallback>
+      </MapFallback>
+      {welcome ? (
+        <View style={[styles.content, { backgroundColor: c.background }]}>{welcome}</View>
+      ) : null}
+    </>
   );
 }
