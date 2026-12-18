@@ -1,24 +1,37 @@
 import type { Discovery } from '../../types/adventure';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AppState, View, StyleSheet } from 'react-native';
+import { AppState, Pressable, View, StyleSheet } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Denied, sign } from './api';
-import { Button, Copy, Heading, Notice, styles } from './cards';
+import { Button, Copy, Glyph, Heading, Notice, styles } from './cards';
 
 export function Player({
   run,
   id,
   deny,
   start,
+  onEnd,
+  manual = false,
 }: {
   run: Discovery;
   id: string;
   deny: () => void;
   start: boolean;
+  onEnd?: () => void;
+  manual?: boolean;
 }) {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, retry] = useState(0);
   const position = useRef(0);
+  const controlled = manual || !!onEnd;
+  const [fullscreen, setFullscreen] = useState(false);
+  const [control, setControl] = useState<'play' | 'replay' | 'native'>('play');
+  const playing = useRef(false);
+  const completed = useRef(false);
+  const end = useRef(onEnd);
+  useLayoutEffect(() => {
+    end.current = onEnd;
+  }, [onEnd]);
   const player = useVideoPlayer(null, (p) => {
     p.audioMixingMode = 'doNotMix';
     p.allowsExternalPlayback = false;
@@ -38,16 +51,29 @@ export function Player({
       if (s !== 'active') stop();
     });
     const time = player.addListener('timeUpdate', (e) => {
-      if (ready && e.currentTime > 0) position.current = e.currentTime;
+      if (ready && (!controlled || playing.current) && e.currentTime > 0)
+        position.current = e.currentTime;
     });
+    const finished = controlled
+      ? player.addListener('playToEnd', () => {
+          if (signal.aborted || !ready || !playing.current || AppState.currentState !== 'active')
+            return;
+          playing.current = false;
+          position.current = 0;
+          setControl('replay');
+          if (!completed.current) {
+            completed.current = true;
+            end.current?.();
+          }
+        })
+      : undefined;
     const error = player.addListener('statusChange', (e) => {
       if (e.status === 'error' && !signal.aborted) {
         ready = false;
         setPhase('failed');
       }
     });
-    // Preload the authorized source for native controls. Only an explicit
-    // Open video, Play, Replay or Retry request may start audio.
+    // Renew a failed preload silently. Only resume a gift after an explicit Play.
     async function load() {
       setPhase('loading');
       try {
@@ -59,7 +85,8 @@ export function Player({
         if (position.current > 0) player.currentTime = position.current;
         ready = true;
         setPhase('ready');
-        if ((start || attempt > 0) && AppState.currentState === 'active') player.play();
+        const resume = controlled ? playing.current : start || attempt > 0;
+        if (resume && AppState.currentState === 'active') player.play();
       } catch (e) {
         if (signal.aborted) return;
         if (e instanceof Denied) deny();
@@ -70,10 +97,21 @@ export function Player({
     return () => {
       stop();
       time.remove();
+      finished?.remove();
       error.remove();
       state.remove();
     };
-  }, [player, run, id, deny, start, attempt]);
+  }, [player, run, id, deny, start, attempt, controlled]);
+  // AVKit owns dismissal and replay while fullscreen. Do not hide its
+  // controls on an end notification before the inline view returns.
+  const overlay = controlled && !fullscreen && control !== 'native';
+  function play() {
+    if (playing.current || phase !== 'ready' || AppState.currentState !== 'active') return;
+    playing.current = true;
+    setControl('native');
+    if (control === 'replay') player.replay();
+    else player.play();
+  }
   return (
     <View style={[styles.middle, styles.playerSpace]}>
       {phase === 'failed' ? (
@@ -97,12 +135,44 @@ export function Player({
                 Loading video…
               </Copy>
             ) : (
-              <VideoView
-                style={styles.screen}
-                player={player}
-                nativeControls
-                contentFit="contain"
-              />
+              <>
+                <VideoView
+                  style={styles.screen}
+                  player={player}
+                  accessibilityElementsHidden={overlay}
+                  importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'}
+                  onFullscreenEnter={controlled ? () => setFullscreen(true) : undefined}
+                  onFullscreenExit={
+                    controlled
+                      ? () => {
+                          setFullscreen(false);
+                          if (player.playing) {
+                            playing.current = true;
+                            setControl('native');
+                          }
+                        }
+                      : undefined
+                  }
+                  nativeControls={!overlay}
+                  contentFit="contain"
+                />
+                {overlay ? (
+                  <Pressable
+                    style={controls.play}
+                    accessibilityRole="button"
+                    accessibilityLabel={control === 'replay' ? 'Replay video' : 'Play video'}
+                    onPress={play}
+                  >
+                    <View style={controls.disc}>
+                      <Glyph
+                        name={control === 'replay' ? 'repeat' : 'play'}
+                        color="#10101C"
+                        size={26}
+                      />
+                    </View>
+                  </Pressable>
+                ) : null}
+              </>
             )}
           </View>
         </View>
@@ -110,3 +180,20 @@ export function Player({
     </View>
   );
 }
+
+const controls = StyleSheet.create({
+  play: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(16,16,28,0.12)',
+  },
+  disc: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.94)',
+  },
+});

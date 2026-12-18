@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
 
 import type { Discovery, AdventureChapter } from '../../types/adventure';
 import { Denied, LocationError, read, sharedBook, visit, type Visit } from './api';
-import { Button, Copy, Heading, Label, Display, Note, Notice, Glyph, Page, styles } from './cards';
+import { Button, Copy, Heading, Label, Display, Note, Notice, Page, styles } from './cards';
 import { AccessNotice } from './AccessNotice';
 import { PhotoCard } from './PhotoCard';
 import { Memories } from './Memories';
-import { RevealNote } from './RevealNote';
+import { DinnerLetter } from './DinnerLetter';
+import { FriendGift } from './FriendGift';
 import { Player } from './Player';
 import { Quiz } from './Quiz';
 import { useProgress } from './useProgress';
 import { useCompletion } from './useCompletion';
+import { Welcome, useWelcomeEntry, type Entry } from './WelcomeMap';
 import { Stops } from './StopList';
 import { titles } from './stops';
 
@@ -41,9 +43,13 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const [busy, setBusy] = useState<Visit['action']>();
   const [error, setError] = useState('');
   const working = useRef(false);
-  const [opening, setOpening] = useState(false);
   const [playRequested, setPlayRequested] = useState(false);
   const [list, setList] = useState(run.mode === 'preview');
+  const [acknowledged, setAcknowledged] = useState(false);
+  const { entry, settle, arm } = useWelcomeEntry(
+    !!status && !status.beganAt,
+    !shared && !chapterId && !book && !locked && !offline && focused && active
+  );
   const [pin, select] = useState<AdventureChapter>();
   const [activity, showActivity] = useState(false);
   const [sealed, seal] = useState(false);
@@ -53,34 +59,57 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const [selection, selectFind] = useState<{ slot: string; answered: boolean }>();
   const find = selection?.slot;
   const [failed, setFailed] = useState<Visit['action']>();
+  const friend = !!chapterId && chapterId !== 'dinner' && chapterId !== 'head-spa';
+  // A receipt can arrive after leaving the gift. A fresh poll will reconcile
+  // the chapter without pushing an old screen or replaying the interaction.
+  const generation = useRef(0);
+  const [attemptedGift, setAttemptedGift] = useState(false);
+  useLayoutEffect(
+    () => () => {
+      generation.current++;
+    },
+    [active, focused, owner, run.mode, run.run, chapterId, locked]
+  );
   function toggle(next: boolean) {
+    generation.current++;
     setChoice({ book: next, defaultBook });
     seal(false);
     showActivity(false);
     setError('');
     setReplaying(false);
     setPlayRequested(false);
-    setOpening(false);
     setFinishing(false);
     selectFind(undefined);
     setFailed(undefined);
   }
-  async function act(intent: Visit) {
-    if (working.current) return;
+  async function act(intent: Visit, entrance?: Entry) {
+    if (working.current || (intent.action === 'begin' && acknowledged)) return;
     working.current = true;
-    setPlayRequested(intent.action === 'open' && !finale && focused && active);
+    if (friend && intent.action === 'open') setAttemptedGift(true);
+    const request = generation.current;
+    const stale = () =>
+      (intent.action === 'open' || intent.action === 'begin') && generation.current !== request;
+    setPlayRequested(false);
     setFailed(undefined);
     setBusy(intent.action);
     setError('');
     try {
       const receipt = await visit(run, chapterId, intent);
-      if (intent.action === 'open') {
-        setOpening(true);
+      if (stale()) return;
+      if (intent.action === 'begin') {
+        // A lost follow-up read should only retry the read, never Begin.
+        setAcknowledged(true);
+        arm(entrance);
+      }
+      if (intent.action === 'open' && friend && book) {
+        setReplaying(true);
+      } else if (intent.action === 'open') {
         setChoice({ book: false, defaultBook });
         showActivity(false);
       }
       await refresh(receipt.version);
     } catch (e) {
+      if (stale()) return;
       setPlayRequested(false);
       setFailed(intent.action);
       if (e instanceof Denied) deny();
@@ -121,7 +150,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const bypass = !!status?.gpsBypass && chapterId !== 'dinner';
   const goRefresh = () => {
     setError('');
-    setFailed(undefined);
+    if (!finale || failed !== 'open') setFailed(undefined);
     return refresh();
   };
   const preview = run.mode === 'preview';
@@ -132,7 +161,8 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const invitation = finale && chapter?.canOpen && !revealed;
   const ready = chapter?.canOpen && !revealed;
   const showGift = sealed || (finishing && chapter?.activity === 'completed');
-  const gift = ready && !shared && ((invitation && !book) || showGift || failed === 'open');
+  const gift = ready && !shared && !book && (invitation || showGift || failed === 'open');
+  const friendSurface = friend && !book && !replaying && (gift || videoPage);
   const quiz =
     chapterId === 'white-rock' &&
     !!chapter?.questions?.length &&
@@ -168,9 +198,17 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   ) : undefined;
   const begin = !status?.beganAt;
   const index = !chapterId && !book && !begin;
+  const entering = index && focused && active && !offline && status?.chapters ? entry : undefined;
+  const skip = { title: 'Skip', accessibilityLabel: 'Skip animation', onPress: settle };
+  const exitToStops = () => {
+    generation.current++;
+    back();
+  };
   const exit = () => {
+    generation.current++;
     if (find) selectFind(undefined);
     else if (showGift && !revealed) {
+      if (friend && attemptedGift) showActivity(true);
       seal(false);
       setFinishing(false);
       setFailed(undefined);
@@ -199,6 +237,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
             title: 'Map',
             icon: 'map' as const,
             onPress: () => {
+              settle();
               setList(false);
               toggle(false);
             },
@@ -228,10 +267,6 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
       onPress={() => act(intent)}
     />
   );
-  const openGift =
-    ready && !shared
-      ? action({ action: 'open' }, finale ? 'Open my final capsule' : 'Open video', 'gift')
-      : null;
   const showChapter = !gift && !videoPage && !letter;
   const sender = revealed?.sender ? 'From ' + revealed.sender : 'A message for you';
   // An organizer can mark a chapter complete without finishing its activity.
@@ -239,13 +274,22 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     !finale &&
     !chapter?.canDone &&
     (!arrived || (chapter.activity !== 'completed' && chapter.activity !== 'skipped'));
-  const messageReady =
-    !finale && !book && (chapter?.activity === 'completed' || chapter?.activity === 'skipped');
+  const play = () => {
+    setPlayRequested(true);
+    setReplaying(true);
+  };
+  const continueChapter = () => {
+    if (replaying || !needsActivity) exit();
+    else {
+      showActivity(true);
+      seal(false);
+    }
+  };
   if (locked && !status) return <AccessNotice revoked retry={goRefresh} close={back} />;
   return (
     <Page
       title={begin && !shared ? 'LoveCapsule' : title}
-      left={begin && !shared ? undefined : left}
+      left={begin && !shared ? undefined : entering && !list ? skip : left}
       right={begin && !shared ? undefined : right}
       edge={index}
       refresh={goRefresh}
@@ -268,7 +312,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
       {completion.failed ? (
         <Notice warning>Couldn’t save chapter progress. Pull down to retry.</Notice>
       ) : null}
-      {error && failed !== 'open' ? <Notice warning>{error}</Notice> : null}
+      {error && (failed !== 'open' || book) ? <Notice warning>{error}</Notice> : null}
       {!status ? (
         <View style={styles.middle}>
           <Heading center>{offline ? 'Can’t check access' : 'Checking access…'}</Heading>
@@ -283,26 +327,14 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
             <Button title="Back to sessions" quiet onPress={back} />
           </View>
         ) : (
-          <>
-            <View style={styles.middle}>
-              <View style={styles.centered}>
-                <Label>Vancouver / Dec 20, 2026</Label>
-              </View>
-              <View>
-                <Heading center>Happy</Heading>
-                <Display center accent size={43}>
-                  anniversary, my love.
-                </Display>
-              </View>
-              <Copy center style={styles.personal}>
-                {status.intro}
-              </Copy>
-              <View style={styles.centered}>
-                <Glyph name="heart" />
-              </View>
-            </View>
-            {action({ action: 'begin' }, 'Begin our adventure', 'gift')}
-          </>
+          <Welcome
+            intro={status.intro}
+            busy={busy === 'begin'}
+            begin={(entrance) => {
+              if (active && focused) void act({ action: 'begin' }, entrance);
+            }}
+            retry={acknowledged && !busy ? goRefresh : undefined}
+          />
         )
       ) : !status.chapters ? (
         <Copy>This stop isn’t available. Refresh to try again.</Copy>
@@ -312,11 +344,19 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
         ) : (
           <Stops
             chapters={status.chapters}
-            open={(id) => open(id, false)}
+            entry={entering}
+            finish={settle}
+            open={(id) => {
+              settle();
+              open(id, false);
+            }}
             list={list}
             selected={pin}
             select={select}
-            showList={() => setList(true)}
+            showList={() => {
+              settle();
+              setList(true);
+            }}
           />
         )
       ) : !chapter ? (
@@ -324,34 +364,34 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
       ) : (
         <>
           {shared ? <Label>Shared book · View only</Label> : null}
-          {gift ? (
-            <>
-              <Label>{name}</Label>
-              <View style={styles.middle}>
-                <View style={styles.centered}>
-                  <Glyph name="gift" size={48} />
-                </View>
-                <Display center size={finale ? 42 : 32}>
-                  {finale ? 'One last thing…' : 'A message for you'}
-                </Display>
-                <Copy center>
-                  {finale
-                    ? 'Before the evening ends, there’s one more moment I want us to share.'
-                    : 'Someone who loves you recorded a little something for today.'}
-                </Copy>
-                {error ? (
-                  <Notice warning>
-                    We couldn’t confirm that your message opened. Pull down to retry.
-                  </Notice>
-                ) : null}
-              </View>
-              {!error ? openGift : null}
-              {invitation ? (
-                <Button quiet title="Dinner together" icon="camera" onPress={() => toggle(true)} />
-              ) : (
-                <Button quiet title="Come back later" onPress={back} />
-              )}
-            </>
+          {friendSurface && sync.visible ? (
+            <FriendGift
+              key={scope}
+              name={name}
+              run={run}
+              reveal={revealed}
+              canShake={!attemptedGift && !offline && !chapter.openedAt}
+              busy={!!busy}
+              failed={failed === 'open' && !revealed}
+              onOpen={() => void act({ action: 'open' })}
+              onRefresh={goRefresh}
+              onLater={exitToStops}
+              onContinue={continueChapter}
+              deny={deny}
+            />
+          ) : null}
+          {finale && (gift || letter) && sync.visible ? (
+            <DinnerLetter
+              key={scope}
+              name={name}
+              reveal={revealed}
+              busy={!!busy}
+              failed={failed === 'open'}
+              open={() => void act({ action: 'open' })}
+              refresh={goRefresh}
+              photo={() => toggle(true)}
+              play={play}
+            />
           ) : null}
           {showChapter ? (
             <>
@@ -480,10 +520,14 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                   loading={busy === 'open'}
                   variant="primary"
                   title={
-                    finale ? 'Open my final capsule' : messageReady ? 'View message' : 'Open video'
+                    finale
+                      ? 'Open my final capsule'
+                      : friend && !book
+                        ? 'View message'
+                        : 'Open video'
                   }
                   icon="gift"
-                  onPress={() => (messageReady ? seal(true) : act({ action: 'open' }))}
+                  onPress={() => (friend && !book ? seal(true) : act({ action: 'open' }))}
                 />
               ) : null}
               {!book && chapterId === 'head-spa' && completion.complete ? (
@@ -491,58 +535,37 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               ) : null}
             </>
           ) : null}
-          {revealed && (videoPage || letter) ? (
+          {!friendSurface && revealed && videoPage ? (
             <>
-              <RevealNote animate={opening && !replaying}>
+              <View style={styles.group}>
                 <Label>{name}</Label>
                 <Display size={38}>{sender}</Display>
-              </RevealNote>
-              {videoPage ? (
-                <>
-                  {sync.visible ? (
-                    <Player
-                      key={revealed.id}
-                      run={run}
-                      id={revealed.id}
-                      deny={deny}
-                      start={playRequested && (replaying || opening)}
-                    />
-                  ) : null}
-                  <Button
-                    variant="primary"
-                    title={
-                      replaying && finale && revealed.letter
-                        ? 'Back to letter'
-                        : replaying && book
-                          ? 'Back to scrapbook'
-                          : 'Continue chapter'
-                    }
-                    onPress={() => {
-                      if (replaying || !needsActivity) exit();
-                      else {
-                        showActivity(true);
-                        setOpening(false);
-                        seal(false);
-                      }
-                    }}
-                  />
-                </>
-              ) : revealed.letter ? (
-                <Letter text={revealed.letter} compact={false} />
+              </View>
+              {sync.visible ? (
+                <Player
+                  key={revealed.id}
+                  run={run}
+                  id={revealed.id}
+                  deny={deny}
+                  manual={friend && !playRequested}
+                  start={playRequested && replaying}
+                />
               ) : null}
+              <Button
+                variant="primary"
+                title={
+                  replaying && finale && revealed.letter
+                    ? 'Back to letter'
+                    : replaying && book
+                      ? 'Back to scrapbook'
+                      : 'Continue chapter'
+                }
+                onPress={continueChapter}
+              />
             </>
           ) : null}
-          {revealed && !videoPage && !find && (letter || book || activity) ? (
-            <Button
-              variant="primary"
-              icon="play"
-              title={letter ? 'Play video' : 'Replay video'}
-              onPress={() => {
-                setOpening(false);
-                setPlayRequested(true);
-                setReplaying(true);
-              }}
-            />
+          {revealed && !videoPage && !find && (book || activity) ? (
+            <Button variant="primary" icon="play" title="Replay video" onPress={play} />
           ) : null}
           {showChapter && book && !shared && !find && !chapter.message ? (
             <Button title="Visit chapter" onPress={() => toggle(false)} />
