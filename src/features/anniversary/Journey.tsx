@@ -428,11 +428,8 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                   </View>
                 </>
               ) : null}
-              {chapterId === 'white-rock' && book ? (
-                <>
-                  <Note>{chapter.message}</Note>
-                  {chapter.questions ? <QuizMemory chapter={chapter} shared={shared} /> : null}
-                </>
+              {chapterId === 'white-rock' && book && chapter.questions ? (
+                <QuizMemory chapter={chapter} shared={shared} />
               ) : null}
               {quiz ? (
                 <Quiz sync={sync} chapter={chapter} onContinue={() => finishQuiz(true)} />
@@ -461,7 +458,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                   onFinish={() => setFinishing(true)}
                 />
               ) : null}
-              {finale && chapter.message && !revealed?.letter ? (
+              {finale && !book && chapter.message && !revealed?.letter ? (
                 <Note>{chapter.message}</Note>
               ) : null}
               {finale && book && chapter.photos ? (

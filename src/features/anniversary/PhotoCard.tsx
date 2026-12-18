@@ -152,14 +152,15 @@ type CardProps = {
   note?: ReactNode;
   action?: (hasPhoto: boolean) => ReactNode;
   centerStep?: boolean;
+  bookPhoto?: boolean;
 };
 
 export function PhotoCard(props: CardProps) {
   if (!sharedBook(props.sync.run)) return <EditablePhoto {...props} />;
-  const { sync, target, photos, title, comparison, note } = props;
+  const { sync, target, photos, title, comparison, bookPhoto } = props;
   const saved = photos?.find((p) => p.slot === target.slot && p.status === 'current');
   return (
-    <View style={styles.group}>
+    <View style={bookPhoto ? styles.middle : styles.group}>
       {comparison}
       {!comparison ? (
         saved ? (
@@ -167,13 +168,12 @@ export function PhotoCard(props: CardProps) {
             sync={sync}
             id={saved.id}
             label={title}
-            height={target.chapter === 'dinner' ? 164 : 280}
+            height={bookPhoto ? 340 : target.chapter === 'dinner' ? 164 : 280}
           />
         ) : (
-          <EmptyPhoto label="No saved photo yet" />
+          <EmptyPhoto label="No saved photo yet" height={bookPhoto ? 300 : undefined} />
         )
       ) : null}
-      {note}
     </View>
   );
 }
@@ -217,6 +217,7 @@ function EditablePhoto({
   note,
   action,
   centerStep,
+  bookPhoto,
 }: CardProps) {
   const current = photos.find((p) => p.status === 'current' && p.slot === target.slot);
   const [expanded, expand] = useState(false);
@@ -348,12 +349,26 @@ function EditablePhoto({
   const editor = expanded || inline || !!edit || !!draft;
   const dinner = target.chapter === 'dinner';
   const photoStep = !!centerStep && !current && !editor;
+  const spaActivity = target.chapter === 'head-spa' && !!action;
   const message =
     note && (!editor || !current) ? (
-      <View style={action ? styles.activityNote : styles.middle}>{note}</View>
+      <View style={[action ? styles.activityNote : styles.middle, spaActivity && styles.spaNote]}>
+        {note}
+      </View>
     ) : null;
   return (
-    <View style={dinner ? styles.group : photoStep ? styles.photoStep : styles.story}>
+    <View
+      style={[
+        dinner
+          ? styles.group
+          : photoStep
+            ? styles.photoStep
+            : bookPhoto && !editor
+              ? styles.middle
+              : styles.story,
+        spaActivity && !stack && styles.spaActivity,
+      ]}
+    >
       {!draft && !edit ? comparison : null}
       {target.chapter === 'white-rock' && !current ? (
         <Heading small={!photoStep}>{title}</Heading>
@@ -363,7 +378,7 @@ function EditablePhoto({
           sync={sync}
           label={title}
           id={current.id}
-          height={target.chapter === 'dinner' ? 164 : 280}
+          height={bookPhoto ? 340 : target.chapter === 'dinner' ? 164 : 280}
         />
       ) : null}
       {current && editor && !draft && !edit ? (
@@ -512,7 +527,10 @@ function EditablePhoto({
       ) : loaded && !received && !current ? (
         <>
           {!pending && !paired ? (
-            <EmptyPhoto label="Add photo" height={target.chapter === 'dinner' ? 164 : 248} />
+            <EmptyPhoto
+              label="Add photo"
+              height={bookPhoto ? 300 : target.chapter === 'dinner' ? 164 : 248}
+            />
           ) : null}
           {!pending ? captureButtons : null}
         </>

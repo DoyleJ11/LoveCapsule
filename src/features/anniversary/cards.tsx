@@ -549,6 +549,8 @@ export const styles = {
   frame: { width: '100%', borderRadius: 16 },
   story: { gap: 12, flexGrow: 1 },
   activityTitle: { marginBottom: 14 },
+  spaActivity: { paddingTop: 24 },
+  spaNote: { paddingBottom: 20 },
   activityNote: { marginTop: 'auto', paddingTop: 16, paddingBottom: 8 },
   photoStep: { flexGrow: 1, justifyContent: 'center', gap: 18 },
   editLink: { alignSelf: 'flex-start', paddingHorizontal: 0 },

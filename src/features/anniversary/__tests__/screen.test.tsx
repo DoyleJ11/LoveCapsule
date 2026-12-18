@@ -306,10 +306,10 @@ it('rejects older snapshots, removes content on denial and ignores late results 
   await act(async () => {
     pull(view);
   });
-  expect(view.getByText('Morning walk')).toBeTruthy();
+  expect(view.getByText('Replay video')).toBeTruthy();
   pull(view);
   await view.findByText(/isn’t available/);
-  expect(view.queryByText('Morning walk')).toBeNull();
+  expect(view.queryByText('Replay video')).toBeNull();
   pull(view);
   const pendingRead = read.mock.calls.at(-1)[2];
   view.rerender(screen('two'));
@@ -767,6 +767,8 @@ it.each(['head-spa', 'art-gallery', 'robson'] as const)(
     const action = await view.findByText(
       id === 'head-spa' ? 'Finish activity' : 'Continue without photo'
     );
+    expect(view.getByText('A note from Jack')).toBeTruthy();
+    expect(view.getByText(arrived.message)).toBeTruthy();
     expect(view.queryByText('Our little quiz')).toBeNull();
     expect(view.queryByText('Open video')).toBeNull();
     await waitFor(() => expect(action).toBeEnabled());
@@ -925,6 +927,25 @@ it('restores the book after a finale received on refresh, even after manually re
   expect(sign).not.toHaveBeenCalled();
 });
 
+it.each(['white-rock', 'head-spa', 'granville', 'art-gallery', 'robson', 'dinner'] as const)(
+  'omits the adventure note from both versions of the %s scrapbook page',
+  async (id) => {
+    const chapter = { ...arrived, prompts: huntPrompts, photos: [picture] };
+    setChapter(id, chapter);
+    const own = render(chapterScreen(id, true));
+    await own.findByText('All pages');
+    expect(own.queryByText('A note from Jack')).toBeNull();
+    expect(own.queryByText(arrived.message)).toBeNull();
+    own.unmount();
+
+    read.mockResolvedValue({ ...base, ...partner, chapters: { [id]: chapter } });
+    const shared = render(sharedScreen(id));
+    await shared.findByText('Shared book · View only');
+    expect(shared.queryByText('A note from Jack')).toBeNull();
+    expect(shared.queryByText(arrived.message)).toBeNull();
+  }
+);
+
 it('shows just the saved quiz choices after relaunch and never answers from the scrapbook', async () => {
   const partial = {
     ...arrived,
@@ -960,8 +981,8 @@ it.each(['head-spa', 'art-gallery', 'dinner'] as const)(
     });
     const view = render(chapterScreen(id, true));
     await view.findByText('Choose photo');
-    expect(view.getByText('A quiet stop')).toBeTruthy();
-    expect(view.getByText('Choose photo')).toBeTruthy();
+    expect(view.queryByText('A quiet stop')).toBeNull();
+    expect(view.queryByText('A note from Jack')).toBeNull();
     expect(view.queryByText('Play video')).toBeNull();
     expect(view.queryByText('Continue without photo')).toBeNull();
     expect(sign).not.toHaveBeenCalled();

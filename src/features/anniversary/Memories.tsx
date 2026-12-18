@@ -47,8 +47,6 @@ const layout = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
   },
   category: { gap: 4, justifyContent: 'center', flexGrow: 1 },
-  printNote: { flexGrow: 1, justifyContent: 'center' },
-  emptyNote: { marginTop: 24 },
   printTitle: {
     fontSize: 14,
     lineHeight: 19,
@@ -198,7 +196,7 @@ function SlotStatus({
 function Hunt({ sync, chapter, book, find, onFind }: Omit<Props, 'onFinish'>) {
   const { prompts = [], responses = {} } = chapter;
   const { height } = useWindowDimensions();
-  const printHeight = height >= 900 ? 122 : 98;
+  const printHeight = (height >= 900 ? 122 : 98) + (book ? 20 : 0);
   const colors = useColors();
   const count = prompts.filter((p) => responses[p.id]).length;
   const shared = sharedBook(sync.run),
@@ -262,7 +260,7 @@ function Hunt({ sync, chapter, book, find, onFind }: Omit<Props, 'onFinish'>) {
       ) : !book ? (
         <Heading large>Granville Island</Heading>
       ) : null}
-      <View style={!book ? layout.centerGrid : undefined}>
+      <View style={layout.centerGrid}>
         <View style={collage ? layout.grid : layout.choices}>
           {prompts.map(({ id, text }, i) => {
             const photo = saved(chapter, id);
@@ -340,11 +338,6 @@ function Hunt({ sync, chapter, book, find, onFind }: Omit<Props, 'onFinish'>) {
         </View>
       </View>
       {confirmPhoto}
-      {book && chapter.message ? (
-        <View style={chapter.canOpen && chapter.openedAt ? layout.printNote : layout.emptyNote}>
-          <Note large>{chapter.message}</Note>
-        </View>
-      ) : null}
     </>
   );
 }
@@ -420,7 +413,8 @@ export function Memories({
       title={
         robson ? 'Our rink photo' : id === 'head-spa' ? 'A moment to ourselves' : 'At the gallery'
       }
-      note={<Note large={!book}>{chapter.message}</Note>}
+      bookPhoto={book}
+      note={!book ? <Note large>{chapter.message}</Note> : null}
       sync={sync}
       target={target}
       comparison={comparison}
