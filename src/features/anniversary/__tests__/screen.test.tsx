@@ -154,8 +154,10 @@ it('keeps a locked release neutral and requests a fix only after choosing the st
   await view.findByText(/isn’t available/);
   expect(view.queryByText(/Pier/)).toBeNull();
   pull(view);
+  await view.findByText('anniversary, my love.');
   fireEvent.press(await view.findByText('Begin our adventure'));
   await openPier(view);
+  await view.findByText(/There's a surprise waiting for you!/);
   expect(visit).toHaveBeenCalledTimes(1);
   expect(view.queryByText('Question 1')).toBeNull();
   read.mockResolvedValue(status(arrived));
@@ -351,7 +353,7 @@ it('keeps dinner GPS distinct from the bypass and restores the scrapbook default
     chapters: { dinner: { order: 6, ...revealed } },
   });
   const next = render(<Journey run={player} owner="user.pair" open={enter} back={jest.fn()} />);
-  await next.findByText('The day we made');
+  await next.findByText('The memories we made');
   fireEvent.press(next.getByRole('button', { name: /Revisit The Mackenzie/ }));
   expect(enter).toHaveBeenCalledWith('dinner', true);
   expect(next.queryByText(/Someone special/)).toBeNull();
@@ -939,11 +941,26 @@ function sharedScreen(chapterId?: AdventureChapter) {
   );
 }
 
+it('uses a pin hint from the selected private revision without revealing the note', async () => {
+  read.mockResolvedValue(
+    status({
+      order: 1,
+      pin: { lat: 1, lng: 2, radiusM: 100 },
+      mapHint: 'Meet at the starting line',
+      message: 'Private activity copy',
+    })
+  );
+  const view = render(<Journey run={one} owner="user.pair" open={jest.fn()} back={jest.fn()} />);
+  fireEvent.press(await view.findByText('Map'));
+  await view.findByText('Meet at the starting line');
+  expect(view.queryByText('Private activity copy')).toBeNull();
+});
+
 it('restores the book after a finale received on refresh, even after manually returning to the map', async () => {
   const stops = {
     'white-rock': { order: 1, activity: 'skipped', completion: stamp },
     'head-spa': { order: 2, bonus: true },
-    granville: { order: 3, activity: 'in_progress' },
+    granville: { order: 3, activity: 'in_progress', pageTitle: 'Four keepsakes' },
     'art-gallery': { order: 4 },
     robson: { order: 5 },
     dinner: { order: 6, ...unlocked },
@@ -961,8 +978,9 @@ it('restores the book after a finale received on refresh, even after manually re
     scrapbook: true,
   });
   pull(view);
-  await view.findByText('The day we made');
+  await view.findByText('The memories we made');
   expect(view.getAllByRole('button', { name: /^Revisit / })).toHaveLength(6);
+  expect(view.getByText('Four keepsakes')).toBeTruthy();
   expect(view.getByText('1 of 5 chapters')).toBeTruthy();
   expect(view.getByText(/Heaven Head Spa/)).toBeTruthy();
   expect(view.getByRole('button', { name: /White Rock Pier.*Activity skipped/ })).toBeTruthy();

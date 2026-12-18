@@ -170,7 +170,7 @@ export function Stops({ chapters, open, list, showList, selected, select }: Prop
     </View>
   );
   if (!pins.length || list || expanded) return show(!pins.length);
-  const { id } =
+  const { id, visit } =
     pins.find((p) => p.id === (selected ?? local)) ??
     pins.find((p) => !p.visit.completion && !p.visit.bonus) ??
     pins[0];
@@ -265,7 +265,7 @@ export function Stops({ chapters, open, list, showList, selected, select }: Prop
       </View>
       <View style={[sheet.panel, { backgroundColor: c.surface }]}>
         <Heading large>{titles[id]}</Heading>
-        <Copy style={styles.personal}>{hints[id]}</Copy>
+        <Copy style={styles.personal}>{visit.mapHint ?? hints[id]}</Copy>
         <Button title="View chapter" variant="primary" onPress={() => open(id)} />
       </View>
     </MapFallback>

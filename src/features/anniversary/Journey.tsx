@@ -287,7 +287,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
               <View>
                 <Heading center>Happy</Heading>
                 <Display center accent size={43}>
-                  anniversary, love.
+                  anniversary, my love.
                 </Display>
               </View>
               <Copy center style={styles.personal}>
@@ -394,9 +394,8 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                               : 'A moment together'}
                         </Display>
                         <Copy>
-                          {bypass
-                            ? 'You can check in without location.'
-                            : 'We’ll check your location once at this stop. We won’t track your walk.'}
+                          Check in once you arrive at the destination. There's a surprise waiting
+                          for you!
                         </Copy>
                       </>
                     )}

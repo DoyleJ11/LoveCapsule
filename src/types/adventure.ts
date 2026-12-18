@@ -32,6 +32,8 @@ export type AdventureVisit = {
   completion: Stamp | null;
   canDone: boolean;
   canOpen: boolean;
+  mapHint?: string;
+  pageTitle?: string;
   message?: string;
   responses?: Record<string, string>;
   questions?: Question[];

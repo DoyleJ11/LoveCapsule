@@ -123,6 +123,7 @@ class Adventure(unittest.TestCase):
         chapters[W]['questions'] = [dict(id=str(i), text='Pick', correct='x', explanation='reason',
                                     options=[dict(id=x, text=x) for x in ('x', 'y')]) for i in range(3)]
         chapters[HUNT]['prompts'] = [dict(id=k, text='prompt') for k in ['silos','reminder','future-home','treat']]
+        chapters[HUNT].update(mapHint='Test map', pageTitle='Test keepsakes')
         self.chapters = chapters
         self.video = chapters[W]['video']['id']
         content = dict(intro='start', chapters=chapters)
@@ -134,6 +135,20 @@ class Adventure(unittest.TestCase):
           UPDATE adventure_revisions SET content={literal(content)} WHERE revision=1;
           INSERT INTO adventure_runs(id,event_id,revision,mode) VALUES
             ('{LIVE}','{EVENT}',1,'live'),('{PREVIEW}','{EVENT}',2,'preview'),('{SECOND}','{EVENT}',1,'preview')""")
+
+    def test_navigation_copy_is_scoped_and_does_not_reveal_details(self):
+        self.assertNotIn('chapters', status())
+        visit('begin')
+        listing = status()['chapters']
+        self.assertNotIn('mapHint', listing[W])
+        self.assertEqual(listing[HUNT]['mapHint'], 'Test map')
+        self.assertEqual(listing[HUNT]['pageTitle'], 'Test keepsakes')
+        self.assertNotIn('message', listing[HUNT])
+        self.assertNotIn('reveal', listing[HUNT])
+        shared = rpc('scrapbook', LIVE, 'live', HUNT, user=B)['chapters'][HUNT]
+        self.assertEqual(shared['pageTitle'], 'Test keepsakes')
+        self.assertNotIn('mapHint', shared)
+        self.assertNotIn('message', shared)
 
     def test_roles_catalog_and_private_storage(self):
         self.assertEqual(rpc('list', user=C), [])

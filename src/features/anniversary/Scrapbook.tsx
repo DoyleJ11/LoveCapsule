@@ -85,7 +85,7 @@ export function BookIndex({
     <>
       <View style={styles.group}>
         <Label>December 20, 2026 / Vancouver</Label>
-        <Display size={38}>The day we made</Display>
+        <Display size={38}>The memories we made</Display>
         <Label>
           {completed} of {main.length} chapters
         </Label>
@@ -95,7 +95,7 @@ export function BookIndex({
         {stops.map(({ id, visit: v }) => (
           <Row
             key={id}
-            title={pages[id].label}
+            title={v.pageTitle ?? pages[id].label}
             subtitle={titles[id]}
             icon={pages[id].icon}
             art={
@@ -128,7 +128,7 @@ export function MemoryHeader({
 }) {
   return (
     <View style={styles.group}>
-      <Label>{pages[id].label}</Label>
+      <Label>{v.pageTitle ?? pages[id].label}</Label>
       <Heading>{titles[id]}</Heading>
       {!v.message && !v.video ? (
         <View style={styles.middle}>

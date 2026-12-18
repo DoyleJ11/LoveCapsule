@@ -16,12 +16,7 @@ const chapters = [
   ['robson', 'photo_recreation'],
   ['dinner', 'memory'],
 ];
-const hunt = {
-  silos: 'Find the colorful giant silos.',
-  reminder: 'Find something that reminds you of Jack.',
-  'future-home': 'Find something for our future home.',
-  treat: 'Find a little treat to share.',
-};
+const huntSlots = ['silos', 'reminder', 'future-home', 'treat'];
 const schedule = {
   timezone: 'America/Vancouver',
   releaseAt: '2026-12-20T07:00:00Z',
@@ -226,6 +221,8 @@ function validate(root, manifest, slice) {
       'bonus',
       'location',
       'messageFile',
+      'mapHint',
+      'pageTitle',
       'videoAsset',
       ...(i === 5 ? ['letterFile'] : []),
       ...(i === 0
@@ -255,6 +252,8 @@ function validate(root, manifest, slice) {
       location: c.location,
       message: copy(text(c.messageFile)),
     };
+    if ('mapHint' in c) item.mapHint = copy(c.mapHint);
+    if ('pageTitle' in c) item.pageTitle = copy(c.pageTitle);
     if (i === 1) check(c.videoAsset === null);
     else {
       const { id, sender, description } = reference(c.videoAsset, 'video/mp4');
@@ -289,9 +288,10 @@ function validate(root, manifest, slice) {
       unique(item.prompts, 4);
       for (const p of item.prompts) {
         keys(p, ['id', 'text']);
-        check(p.text === hunt[p.id] && Object.hasOwn(hunt, p.id), 'Check exact hunt prompts');
+        check(huntSlots.includes(p.id), 'Check hunt slots');
+        copy(p.text);
       }
-      item.prompts = Object.entries(hunt).map(([id, text]) => ({ id, text }));
+      item.prompts = huntSlots.map((slot) => item.prompts.find((p) => p.id === slot));
     }
     content.chapters[slug] = item;
   });

@@ -311,6 +311,14 @@ function fullFixture(t) {
         fs.readFileSync(file('letter.txt'), 'utf8')
       );
       assert.equal(p_content.chapters['head-spa'].video, undefined);
+      if (m.chapters[2].mapHint) {
+        assert.equal(p_content.chapters.granville.mapHint, 'Look around');
+        assert.equal(p_content.chapters.granville.pageTitle, 'Four memories');
+        assert.deepEqual(p_content.chapters.granville.prompts[0], {
+          id: 'silos',
+          text: 'A different task',
+        });
+      }
       assert.equal(Object.keys(p_assets).length, 6);
       if (digest && digest !== p_digest) return { error: true };
       if (step === 'reserve') {
@@ -399,7 +407,7 @@ test('full live requires an explicit flag, resumes after three uploads and verif
   assert.equal(calls.filter((x) => x === 'commit').length, 1);
 });
 
-test('full preview validates associations, exact prompts and target before any upload', async (t) => {
+test('full preview validates associations, stable prompt slots and target before any upload', async (t) => {
   const { m, env, allow, full, calls, write, prompts } = fullFixture(t);
   m.mode = 'preview';
   await assert.rejects(full('apply'), /mismatch/);
@@ -429,13 +437,17 @@ test('full preview validates associations, exact prompts and target before any u
   for (const invalid of [
     prompts.slice(1),
     [prompts[0], ...prompts.slice(0, 3)],
-    [{ ...prompts[0], text: 'A different task' }, ...prompts.slice(1)],
+    [{ ...prompts[0], id: 'unexpected' }, ...prompts.slice(1)],
+    [{ ...prompts[0], text: '   ' }, ...prompts.slice(1)],
+    [{ ...prompts[0], text: 'https://example.org' }, ...prompts.slice(1)],
   ]) {
     write('hunt.json', invalid);
     await assert.rejects(full('apply'));
   }
   assert.deepEqual(calls, []);
-  write('hunt.json', prompts);
+  m.chapters[2].mapHint = 'Look around';
+  m.chapters[2].pageTitle = 'Four memories';
+  write('hunt.json', [{ ...prompts[0], text: 'A different task' }, ...prompts.slice(1)].reverse());
   await assert.rejects(full('apply'), /interrupted/);
   assert.equal((await full('apply')).action, 'draft committed');
   assert.equal((await full('plan')).action, 'unchanged');
