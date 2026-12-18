@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
 
 import type { Discovery, AdventureChapter } from '../../types/adventure';
@@ -42,28 +42,33 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const [error, setError] = useState('');
   const working = useRef(false);
   const [opening, setOpening] = useState(false);
+  const [playRequested, setPlayRequested] = useState(false);
   const [list, setList] = useState(run.mode === 'preview');
   const [pin, select] = useState<AdventureChapter>();
   const [activity, showActivity] = useState(false);
   const [sealed, seal] = useState(false);
-  const [playSession, newSession] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [after, setAfter] = useState(false);
+  // The letter and scrapbook return to their originating page after playback.
+  const [replaying, setReplaying] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [selection, selectFind] = useState<{ slot: string; answered: boolean }>();
+  const find = selection?.slot;
   const [failed, setFailed] = useState<Visit['action']>();
   function toggle(next: boolean) {
     setChoice({ book: next, defaultBook });
     seal(false);
     showActivity(false);
     setError('');
-    setPlaying(false);
-    newSession((n) => n + 1);
+    setReplaying(false);
+    setPlayRequested(false);
     setOpening(false);
-    setAfter(false);
+    setFinishing(false);
+    selectFind(undefined);
     setFailed(undefined);
   }
   async function act(intent: Visit) {
     if (working.current) return;
     working.current = true;
+    setPlayRequested(intent.action === 'open' && !finale && focused && active);
     setFailed(undefined);
     setBusy(intent.action);
     setError('');
@@ -71,14 +76,12 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
       const receipt = await visit(run, chapterId, intent);
       if (intent.action === 'open') {
         setOpening(true);
+        setChoice({ book: false, defaultBook });
         showActivity(false);
       }
       await refresh(receipt.version);
-      if (intent.action === 'open' && finale) {
-        setChoice({ book: true, defaultBook });
-        setAfter(false);
-      }
     } catch (e) {
+      setPlayRequested(false);
       setFailed(intent.action);
       if (e instanceof Denied) deny();
       else
@@ -96,10 +99,25 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   }
   const scope = [run.mode, owner, status?.event, run.run, chapterId].join('.');
   const sync = { scope, run, refresh, deny, visible: focused && active };
-  const completion = useCompletion(sync, chapterId, chapter, lastSync);
   const revealed =
     chapter?.canOpen && chapter.openedAt && chapter.video ? chapter.reveal : undefined;
   const finale = chapterId === 'dinner';
+  const videoPage = !!revealed && (replaying || (!book && !activity && !finale));
+  const letter = !!revealed && finale && !book && !videoPage;
+  const completion = useCompletion(sync, chapterId, chapter, videoPage, lastSync);
+  useEffect(() => {
+    if (!focused || !active) setPlayRequested(false);
+  }, [focused, active]);
+  useEffect(() => {
+    if (selection && !selection.answered && chapter?.responses?.[selection.slot])
+      selectFind(undefined);
+  }, [selection, chapter?.responses]);
+  useEffect(() => {
+    if (finishing && chapterId === 'head-spa' && completion.complete && focused && active) {
+      setFinishing(false);
+      back();
+    }
+  }, [finishing, chapterId, completion.complete, focused, active, back]);
   const bypass = !!status?.gpsBypass && chapterId !== 'dinner';
   const goRefresh = () => {
     setError('');
@@ -113,7 +131,8 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const pierArrival = chapterId === 'white-rock' && lockedStop;
   const invitation = finale && chapter?.canOpen && !revealed;
   const ready = chapter?.canOpen && !revealed;
-  const gift = ready && !shared && ((invitation && !book) || sealed || failed === 'open');
+  const showGift = sealed || (finishing && chapter?.activity === 'completed');
+  const gift = ready && !shared && ((invitation && !book) || showGift || failed === 'open');
   const quiz =
     chapterId === 'white-rock' &&
     !!chapter?.questions?.length &&
@@ -124,17 +143,21 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     (chapter.activity !== 'completed' ||
       chapter.questions.every((q) => chapter.responses?.[q.id] !== undefined));
   const name = chapterId ? titles[chapterId] : '';
-  const title = book
-    ? 'Scrapbook'
-    : finale && chapter?.canOpen
+  const title = videoPage
+    ? finale
       ? 'Finale'
-      : gift || revealed
-        ? 'Your chapter'
-        : quiz
-          ? 'Our little quiz'
-          : arrived && chapterId === 'granville'
-            ? 'Photo hunt'
-            : 'Adventure';
+      : 'Your chapter'
+    : book
+      ? 'Scrapbook'
+      : finale && chapter?.canOpen
+        ? 'Finale'
+        : gift
+          ? 'Your chapter'
+          : quiz
+            ? 'Our little quiz'
+            : arrived && chapterId === 'granville'
+              ? 'Photo hunt'
+              : 'Adventure';
   const banner = offline ? (
     <Notice warning>
       Can’t refresh right now.{' '}
@@ -146,19 +169,26 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
   const begin = !status?.beganAt;
   const index = !chapterId && !book && !begin;
   const exit = () => {
-    if (sealed && !revealed) {
+    if (find) selectFind(undefined);
+    else if (showGift && !revealed) {
       seal(false);
-      return;
-    }
-    if (playing) {
-      setPlaying(false);
-      newSession((n) => n + 1);
-      if (finale && !shared && (completion.watched || chapter?.completion)) setAfter(true);
+      setFinishing(false);
+      setFailed(undefined);
+      setError('');
+    } else if (replaying) {
+      setReplaying(false);
+      setPlayRequested(false);
     } else back();
   };
   const left = chapterId
     ? {
-        title: playing || (sealed && !revealed) ? 'Back' : book ? 'All pages' : 'Stops',
+        title: find
+          ? 'Finds'
+          : replaying || (showGift && !revealed)
+            ? 'Back'
+            : book
+              ? 'All pages'
+              : 'Stops',
         icon: 'chevron-left' as const,
         onPress: exit,
       }
@@ -175,7 +205,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
           }
         : undefined;
   const right =
-    shared || (!chapterId && book) || begin
+    shared || (!chapterId && book) || begin || replaying || find
       ? undefined
       : book
         ? { title: 'Visit', icon: 'map' as const, onPress: () => toggle(false) }
@@ -202,11 +232,11 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
     ready && !shared
       ? action({ action: 'open' }, finale ? 'Open my final capsule' : 'Open video', 'gift')
       : null;
-  const completed = !!chapter?.completion && !book && !finale && !opening && !activity;
-  const revealPage = !!revealed && !book && !activity && !completed;
-  const firstLetter = finale && opening && !!revealed;
-  const showChapter = chapter && chapterId && !gift && !playing && !after;
-  const canPlay = focused && active && !!revealed && !!chapter?.canOpen;
+  const showChapter = !gift && !videoPage && !letter;
+  const sender = revealed?.sender ? 'From ' + revealed.sender : 'A message for you';
+  const needsActivity = !completion.complete && !chapter?.canDone && !finale;
+  const messageReady =
+    !finale && !book && (chapter?.activity === 'completed' || chapter?.activity === 'skipped');
   if (locked && !status) return <AccessNotice revoked retry={goRefresh} close={back} />;
   return (
     <Page
@@ -219,13 +249,13 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
         book,
         quizFinished,
         activity,
-        completed,
+        find,
         chapterId,
         list,
         !!gift,
         !!revealed,
-        playing,
-        after,
+        replaying,
+        videoPage,
         begin,
       ].join('-')}
       banner={banner}
@@ -322,132 +352,119 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
           {showChapter ? (
             <>
               {book ? (
-                <MemoryHeader id={chapterId} chapter={chapter} shared={shared} />
-              ) : completed ? (
-                <>
-                  <Heading>{name}</Heading>
-                  <View style={styles.middle}>
-                    <Note>{chapter.message}</Note>
-                  </View>
-                  <Button title="Back to the map" variant="primary" onPress={back} />
-                  <Button quiet title="Visit chapter" onPress={() => showActivity(true)} />
-                </>
-              ) : revealPage && revealed ? (
-                <>
-                  <Label>{name}</Label>
-                  <View style={styles.middle}>
-                    <RevealNote animate={opening}>
-                      <Display size={40}>
-                        {revealed.sender ? 'From ' + revealed.sender : 'A message for you'}
-                      </Display>
-                      <Note label="A little hello">{revealed.description}</Note>
-                    </RevealNote>
-                  </View>
-                </>
+                !find ? (
+                  <MemoryHeader id={chapterId} chapter={chapter} shared={shared} />
+                ) : null
               ) : (chapterId === 'white-rock' || chapterId === 'granville') &&
-                arrived ? null : pierArrival || chapterId === 'robson' ? (
-                <View style={pierArrival ? styles.arrivalTitle : styles.rinkTitle}>
+                arrived ? null : pierArrival || (arrived && !finale) ? (
+                <View style={pierArrival ? styles.arrivalTitle : styles.activityTitle}>
                   <Heading large>{name}</Heading>
                 </View>
               ) : (
                 <Heading>{name}</Heading>
               )}
-              {!completed && !revealPage && !firstLetter ? (
+              {!book && lockedStop ? (
                 <>
-                  {!book && lockedStop ? (
-                    <>
-                      {chapterId === 'white-rock' ? (
-                        <View style={styles.pier}>
-                          <Image
-                            source={require('../../../assets/images/anniversary-pier.jpg')}
-                            style={styles.pierImage}
-                            accessible={false}
-                          />
-                        </View>
-                      ) : null}
-                      <View style={chapterId === 'white-rock' ? styles.arrivalText : styles.middle}>
-                        {finale ? (
-                          <>
-                            <Display>A table for two</Display>
-                            <Copy>
-                              Check in at dinner or return at 8:15 PM Vancouver time on December 20.
-                              You can open the finale then, even without location access.
-                            </Copy>
-                          </>
-                        ) : (
-                          <>
-                            <Display size={28}>
-                              {busy === 'arrive'
-                                ? 'Checking your location…'
-                                : chapterId === 'white-rock'
-                                  ? 'Our first stop'
-                                  : 'A moment together'}
-                            </Display>
-                            <Copy>
-                              {bypass
-                                ? 'You can check in without location.'
-                                : 'We’ll check your location once at this stop. We won’t track your walk.'}
-                            </Copy>
-                          </>
-                        )}
-                      </View>
-                      <View style={styles.group}>
-                        {offline ? (
-                          <Button
-                            icon="refresh"
-                            title="Retry connection"
-                            onPress={goRefresh}
-                            variant="primary"
-                          />
-                        ) : (
-                          action(
-                            {
-                              action: 'arrive',
-                              radius: bypass ? undefined : chapter.pin.radiusM,
-                            },
-                            busy === 'arrive'
-                              ? 'Checking arrival…'
-                              : failed === 'arrive'
-                                ? 'Retry arrival'
-                                : bypass
-                                  ? 'Check in'
-                                  : 'Check arrival',
-                            'map-marker'
-                          )
-                        )}
-                        <Button title="Choose another stop" quiet onPress={back} />
-                      </View>
-                    </>
+                  {chapterId === 'white-rock' ? (
+                    <View style={styles.pier}>
+                      <Image
+                        source={require('../../../assets/images/anniversary-pier.jpg')}
+                        style={styles.pierImage}
+                        accessible={false}
+                      />
+                    </View>
                   ) : null}
-                  {chapterId === 'white-rock' && book ? (
-                    <>
-                      <Note>{chapter.message}</Note>
-                      {chapter.questions ? <QuizMemory chapter={chapter} shared={shared} /> : null}
-                    </>
-                  ) : null}
-                  {quiz ? (
-                    <Quiz sync={sync} chapter={chapter} onContinue={() => finishQuiz(true)} />
-                  ) : null}
-                  {chapterId === 'white-rock' &&
-                  chapter.photos &&
-                  (book || (!quiz && !!chapter.video)) ? (
-                    <PhotoCard
-                      sync={sync}
-                      photos={chapter.photos}
-                      title="A photo by the water"
-                      target={{ chapter: 'white-rock', slot: 'memory' }}
-                      onContinue={book || !ready ? undefined : () => seal(true)}
-                    />
-                  ) : null}
-                  {chapterId !== 'white-rock' && !finale && chapter.photos ? (
-                    <Memories sync={sync} id={chapterId} chapter={chapter} book={book} />
-                  ) : null}
+                  <View style={chapterId === 'white-rock' ? styles.arrivalText : styles.middle}>
+                    {finale ? (
+                      <>
+                        <Display>A table for two</Display>
+                        <Copy>
+                          Check in at dinner or return at 8:15 PM Vancouver time on December 20. You
+                          can open the finale then, even without location access.
+                        </Copy>
+                      </>
+                    ) : (
+                      <>
+                        <Display size={28}>
+                          {busy === 'arrive'
+                            ? 'Checking your location…'
+                            : chapterId === 'white-rock'
+                              ? 'Our first stop'
+                              : 'A moment together'}
+                        </Display>
+                        <Copy>
+                          {bypass
+                            ? 'You can check in without location.'
+                            : 'We’ll check your location once at this stop. We won’t track your walk.'}
+                        </Copy>
+                      </>
+                    )}
+                  </View>
+                  <View style={styles.group}>
+                    {offline ? (
+                      <Button
+                        icon="refresh"
+                        title="Retry connection"
+                        onPress={goRefresh}
+                        variant="primary"
+                      />
+                    ) : (
+                      action(
+                        {
+                          action: 'arrive',
+                          radius: bypass ? undefined : chapter.pin.radiusM,
+                        },
+                        busy === 'arrive'
+                          ? 'Checking arrival…'
+                          : failed === 'arrive'
+                            ? 'Retry arrival'
+                            : bypass
+                              ? 'Check in'
+                              : 'Check arrival',
+                        'map-marker'
+                      )
+                    )}
+                    <Button title="Choose another stop" quiet onPress={back} />
+                  </View>
                 </>
+              ) : null}
+              {chapterId === 'white-rock' && book ? (
+                <>
+                  <Note>{chapter.message}</Note>
+                  {chapter.questions ? <QuizMemory chapter={chapter} shared={shared} /> : null}
+                </>
+              ) : null}
+              {quiz ? (
+                <Quiz sync={sync} chapter={chapter} onContinue={() => finishQuiz(true)} />
+              ) : null}
+              {chapterId === 'white-rock' &&
+              chapter.photos &&
+              (book || (!quiz && !!chapter.video)) ? (
+                <PhotoCard
+                  sync={sync}
+                  photos={chapter.photos}
+                  title="A photo by the water"
+                  target={{ chapter: 'white-rock', slot: 'memory' }}
+                  centerStep={!book && !!ready}
+                />
+              ) : null}
+              {chapterId !== 'white-rock' && !finale && chapter.photos ? (
+                <Memories
+                  sync={sync}
+                  id={chapterId}
+                  chapter={chapter}
+                  book={book}
+                  find={find}
+                  onFind={(slot) =>
+                    selectFind(slot ? { slot, answered: !!chapter.responses?.[slot] } : undefined)
+                  }
+                  onFinish={() => setFinishing(true)}
+                />
               ) : null}
               {finale && chapter.message && !revealed?.letter ? (
                 <Note>{chapter.message}</Note>
               ) : null}
-              {finale && book && chapter.photos && !opening ? (
+              {finale && book && chapter.photos ? (
                 <PhotoCard
                   sync={sync}
                   title="Dinner together"
@@ -455,76 +472,78 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                   target={{ chapter: 'dinner', slot: 'memory' }}
                 />
               ) : null}
-              {finale && revealed?.letter ? (
-                <Letter text={revealed.letter} compact={!opening} />
-              ) : null}
-              {ready && !shared && (!quiz || chapter.activity !== 'completed') ? (
+              {finale && revealed?.letter ? <Letter text={revealed.letter} compact /> : null}
+              {ready && !shared && !find && (!quiz || chapter.activity !== 'completed') ? (
                 <Button
                   disabled={!!busy}
                   loading={busy === 'open'}
                   variant="primary"
                   title={
-                    finale
-                      ? 'Open my final capsule'
-                      : chapter.activity === 'completed' && chapterId !== 'white-rock'
-                        ? 'View message'
-                        : 'Open video'
+                    finale ? 'Open my final capsule' : messageReady ? 'View message' : 'Open video'
                   }
                   icon="gift"
-                  onPress={() =>
-                    chapter.activity === 'completed' && !finale && chapterId !== 'white-rock'
-                      ? seal(true)
-                      : act({ action: 'open' })
-                  }
+                  onPress={() => (messageReady ? seal(true) : act({ action: 'open' }))}
                 />
+              ) : null}
+              {!book && chapterId === 'head-spa' && completion.complete ? (
+                <Button variant="primary" title="Back to the map" onPress={back} />
               ) : null}
             </>
           ) : null}
-          {after ? (
-            <View style={styles.middle}>
-              <Display center>Our day, together</Display>
-              <Copy center>
-                You can return to any unfinished stops and add photos whenever you like.
-              </Copy>
-              <Button title="Open our scrapbook" icon="book" variant="primary" onPress={back} />
-              <Button title="Add a dinner photo" icon="camera" onPress={() => toggle(true)} />
-            </View>
-          ) : null}
-          {playing ? (
+          {revealed && (videoPage || letter) ? (
             <>
-              <Label>{name}</Label>
-              <Heading>{revealed?.sender ? 'From ' + revealed.sender : 'Your video'}</Heading>
+              <RevealNote animate={opening && !replaying}>
+                <Label>{name}</Label>
+                <Display size={38}>{sender}</Display>
+              </RevealNote>
+              {videoPage ? (
+                <>
+                  {sync.visible ? (
+                    <Player
+                      key={revealed.id}
+                      run={run}
+                      id={revealed.id}
+                      deny={deny}
+                      start={playRequested && (replaying || opening)}
+                    />
+                  ) : null}
+                  <Button
+                    variant="primary"
+                    title={
+                      replaying && finale && revealed.letter
+                        ? 'Back to letter'
+                        : replaying && book
+                          ? 'Back to scrapbook'
+                          : 'Continue chapter'
+                    }
+                    onPress={() => {
+                      if (replaying || !needsActivity) exit();
+                      else {
+                        showActivity(true);
+                        setOpening(false);
+                        seal(false);
+                      }
+                    }}
+                  />
+                </>
+              ) : revealed.letter ? (
+                <Letter text={revealed.letter} compact={false} />
+              ) : null}
             </>
           ) : null}
-          {canPlay ? (
-            <Player
-              key={revealed.id + '.' + playSession}
-              run={run}
-              id={revealed.id}
-              deny={deny}
-              onEnded={completion.ended}
-              onPlayback={() => {
-                setOpening(false);
-                setPlaying(true);
-              }}
-              label={(book && !opening) || completed || after ? 'Replay video' : 'Play video'}
-            />
-          ) : null}
-          {playing ? <Button quiet title="Return to chapter" onPress={exit} /> : null}
-          {showChapter && revealPage && !shared ? (
+          {revealed && !videoPage && !find && (letter || book || activity) ? (
             <Button
-              title="Continue chapter"
+              variant="primary"
+              icon="play"
+              title={letter ? 'Play video' : 'Replay video'}
               onPress={() => {
-                showActivity(true);
                 setOpening(false);
-                seal(false);
+                setPlayRequested(true);
+                setReplaying(true);
               }}
             />
           ) : null}
-          {showChapter && firstLetter ? (
-            <Button quiet title="Add a dinner photo" onPress={() => toggle(true)} />
-          ) : null}
-          {showChapter && book && !shared && !chapter.message ? (
+          {showChapter && book && !shared && !find && !chapter.message ? (
             <Button title="Visit chapter" onPress={() => toggle(false)} />
           ) : null}
         </>

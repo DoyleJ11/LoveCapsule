@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { View, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 
 import type { AdventureChapter, AdventureVisit, PhotoTarget } from '../../types/adventure';
@@ -15,13 +15,19 @@ import {
   styles,
   useColors,
   useStacked,
-  usePageTop,
 } from './cards';
 import { restore } from './photo';
 import { PhotoCard, PrivatePhoto, EmptyPhoto } from './PhotoCard';
 import { usePending, type Sync } from './usePending';
 
-type Props = { sync: Sync; chapter: AdventureVisit; book: boolean };
+type Props = {
+  sync: Sync;
+  chapter: AdventureVisit;
+  book: boolean;
+  find?: string;
+  onFind: (id?: string) => void;
+  onFinish: () => void;
+};
 const layout = StyleSheet.create({
   grid: {
     flexDirection: 'row',
@@ -48,12 +54,7 @@ const layout = StyleSheet.create({
     lineHeight: 19,
     fontWeight: '600',
   },
-  caption: {
-    fontFamily: 'Georgia',
-    fontStyle: 'italic',
-    fontSize: 15,
-    lineHeight: 21,
-  },
+  centerGrid: { flexGrow: 1, justifyContent: 'center' },
   choices: {
     gap: 20,
     flexGrow: 1,
@@ -80,14 +81,15 @@ function saved(chapter: AdventureVisit, slot: string) {
   return chapter.photos?.find((p) => p.slot === slot && p.status === 'current');
 }
 
-// A participant confirms the activity independently of the upload receipt.
 // A replacement or later edit must never submit a second, different answer.
 function Attest({
   sync,
   target,
   hasPhoto,
   answered,
+  onFinish,
 }: {
+  onFinish?: () => void;
   sync: Sync;
   target: PhotoTarget;
   hasPhoto: boolean;
@@ -102,15 +104,35 @@ function Attest({
   );
   const pending = draft.pending;
   const option = chapter === 'head-spa' ? 'finish' : hasPhoto ? 'photo' : 'manual';
+  const auto = hunt && hasPhoto && !answered;
+  const attempted = useRef(false);
   const label = hunt
-    ? hasPhoto
-      ? 'Mark done with photo'
-      : 'Mark done without photo'
-    : chapter === 'head-spa' || hasPhoto
-      ? 'Continue'
-      : 'Continue without photo';
+    ? 'Mark done without photo'
+    : chapter === 'head-spa'
+      ? 'Finish activity'
+      : hasPhoto
+        ? 'Continue'
+        : 'Continue without photo';
+  function submit(answer: Answer) {
+    onFinish?.();
+    void draft.submit(answer);
+  }
+  useEffect(() => {
+    if (
+      !auto ||
+      sync.visible === false ||
+      pending ||
+      draft.loading ||
+      draft.busy ||
+      attempted.current
+    )
+      return;
+    attempted.current = true;
+    void draft.submit({ question: slot, option: 'photo' });
+  }, [auto, sync.visible, pending, draft, slot]);
   if (draft.loading && draft.error)
     return <Button title="Retry local activity" onPress={draft.retry} />;
+  if (auto && (draft.loading || draft.busy)) return null;
   if (pending)
     return (
       <View style={styles.group}>
@@ -127,20 +149,20 @@ function Attest({
             icon="refresh"
             title="Retry activity"
             loading={draft.busy}
-            onPress={() => draft.submit(pending)}
+            onPress={() => submit(pending)}
           />
         )}
       </View>
     );
-  if (answered) return null;
+  if (answered || (auto && !draft.error && !draft.receipt)) return null;
   return (
     <>
       {draft.error ? <Copy>{draft.error}</Copy> : null}
       <Button
-        title={label}
+        title={auto ? 'Retry activity' : label}
         variant={hasPhoto || hunt || chapter === 'head-spa' ? 'primary' : 'secondary'}
         disabled={draft.loading || draft.busy}
-        onPress={() => draft.submit({ question: hunt ? slot : 'visit', option })}
+        onPress={() => submit({ question: hunt ? slot : 'visit', option })}
       />
     </>
   );
@@ -173,32 +195,34 @@ function SlotStatus({
   return null;
 }
 
-function Hunt({ sync, chapter, book }: Props) {
+function Hunt({ sync, chapter, book, find, onFind }: Omit<Props, 'onFinish'>) {
   const { prompts = [], responses = {} } = chapter;
   const { height } = useWindowDimensions();
   const printHeight = height >= 900 ? 122 : 98;
-  const [selection, select] = useState<{
-    slot: string;
-    collage: boolean;
-    answered: boolean;
-  }>();
   const colors = useColors();
-  const toTop = usePageTop();
   const count = prompts.filter((p) => responses[p.id]).length;
   const shared = sharedBook(sync.run),
     stack = useStacked();
   const collage = book || !chapter.location || count === 4 || chapter.activity === 'skipped';
-  function edit(slot?: string) {
-    select(slot ? { slot, collage, answered: !!responses[slot] } : undefined);
-    toTop();
-  }
-  const item =
-    selection?.collage === collage && (selection.answered || !responses[selection.slot])
-      ? prompts.find((p) => p.id === selection.slot)
+  const item = prompts.find((p) => p.id === find);
+  // Keep the acknowledgement mounted as the editor opens/closes. A recovered upload
+  // can arrive on the grid, even after the original editor has been dismissed.
+  const uncounted =
+    !collage && !shared && chapter.activity !== 'completed'
+      ? prompts.find((p) => !responses[p.id] && saved(chapter, p.id))
       : undefined;
+  const confirmPhoto = uncounted ? (
+    <Attest
+      key={'confirm-' + uncounted.id}
+      target={{ chapter: 'granville', slot: uncounted.id }}
+      sync={sync}
+      hasPhoto
+      answered={false}
+    />
+  ) : null;
   if (item && !shared) {
-    const slot = item.id,
-      target = { chapter: 'granville' as const, slot };
+    const slot = item.id;
+    const target = { chapter: 'granville' as const, slot };
     return (
       <>
         <View style={styles.group}>
@@ -206,26 +230,23 @@ function Hunt({ sync, chapter, book }: Props) {
           <Heading>{item.text}</Heading>
         </View>
         <PhotoCard
-          key={slot}
+          key={'editor-' + slot}
           title={item.text}
           inline
           sync={sync}
           target={target}
           photos={chapter.photos}
-          action={
-            collage
-              ? undefined
-              : (hasPhoto) => (
-                  <Attest
-                    sync={sync}
-                    target={target}
-                    hasPhoto={hasPhoto}
-                    answered={!!responses[slot]}
-                  />
-                )
-          }
         />
-        <Button quiet title="Back to finds" onPress={() => edit(undefined)} />
+        {!collage && !saved(chapter, slot) ? (
+          <Attest
+            key={'manual-' + slot}
+            sync={sync}
+            target={target}
+            hasPhoto={false}
+            answered={!!responses[slot]}
+          />
+        ) : null}
+        {confirmPhoto}
       </>
     );
   }
@@ -239,93 +260,86 @@ function Hunt({ sync, chapter, book }: Props) {
           <Heading large>The little things</Heading>
         </View>
       ) : !book ? (
-        <Heading>Granville Island</Heading>
+        <Heading large>Granville Island</Heading>
       ) : null}
-      <View style={collage ? layout.grid : layout.choices}>
-        {prompts.map(({ id, text }, i) => {
-          const photo = saved(chapter, id);
-          if (!collage) {
-            const found = !!responses[id];
-            const subtitle = found
-              ? photo
-                ? 'Done · Photo saved'
-                : 'Done · Add photo later'
-              : photo
-                ? 'Photo saved'
-                : 'Find a photo';
-            return (
-              <Row
-                hunt
-                key={id}
-                title={text}
-                icon={found ? 'check' : i === 3 ? 'coffee' : i === 2 ? 'home' : 'camera'}
-                good={found}
-                art={
-                  photo ? <PrivatePhoto thumbnail sync={sync} id={photo.id} label={text} /> : null
-                }
-                subtitle={subtitle}
-                onPress={() => edit(id)}
-              />
-            );
-          }
-          const print = (
-            <>
-              {photo ? (
-                <PrivatePhoto
-                  key={photo.id}
-                  sync={sync}
-                  id={photo.id}
-                  label={text}
-                  print
-                  height={stack ? 210 : printHeight}
+      <View style={!book ? layout.centerGrid : undefined}>
+        <View style={collage ? layout.grid : layout.choices}>
+          {prompts.map(({ id, text }, i) => {
+            const photo = saved(chapter, id);
+            if (!collage) {
+              const found = !!responses[id];
+              const subtitle = found
+                ? photo
+                  ? 'Done · Photo saved'
+                  : 'Done · Add photo later'
+                : photo
+                  ? 'Photo saved'
+                  : 'Find a photo';
+              return (
+                <Row
+                  hunt
+                  key={id}
+                  title={text}
+                  icon={found ? 'check' : i === 3 ? 'coffee' : i === 2 ? 'home' : 'camera'}
+                  good={found}
+                  art={
+                    photo ? <PrivatePhoto thumbnail sync={sync} id={photo.id} label={text} /> : null
+                  }
+                  subtitle={subtitle}
+                  onPress={() => onFind(id)}
                 />
-              ) : (
-                <EmptyPhoto
-                  print
-                  label={shared ? 'No photo' : 'Add photo'}
-                  height={stack ? 210 : printHeight}
-                />
-              )}
-              <View style={layout.category}>
-                <Copy center style={layout.printTitle}>
-                  {text}
-                </Copy>
-                {photo?.caption ? (
-                  <Copy center style={layout.caption}>
-                    {photo.caption}
+              );
+            }
+            const print = (
+              <>
+                {photo ? (
+                  <PrivatePhoto
+                    key={photo.id}
+                    sync={sync}
+                    id={photo.id}
+                    label={text}
+                    print
+                    height={stack ? 210 : printHeight}
+                  />
+                ) : (
+                  <EmptyPhoto
+                    print
+                    label={shared ? 'No photo' : 'Add photo'}
+                    height={stack ? 210 : printHeight}
+                  />
+                )}
+                <View style={layout.category}>
+                  <Copy center style={layout.printTitle}>
+                    {text}
                   </Copy>
-                ) : null}
+                </View>
+                {!shared ? <SlotStatus scope={sync.scope} chapter={chapter} slot={id} /> : null}
+              </>
+            );
+            const style = [
+              stack ? layout.full : layout.tile,
+              layout.print,
+              { backgroundColor: colors.surface },
+            ];
+            return shared ? (
+              <View key={id} style={style}>
+                {print}
               </View>
-              {!shared ? <SlotStatus scope={sync.scope} chapter={chapter} slot={id} /> : null}
-            </>
-          );
-          const style = [
-            stack ? layout.full : layout.tile,
-            layout.print,
-            { backgroundColor: colors.surface },
-          ];
-          return shared ? (
-            <View key={id} style={style}>
-              {print}
-            </View>
-          ) : (
-            <Pressable
-              key={id}
-              accessibilityRole="button"
-              accessibilityLabel={
-                (photo ? 'Edit photo' : 'Add photo') +
-                ' · ' +
-                text +
-                (photo?.caption ? ', ' + photo.caption : '')
-              }
-              style={({ pressed }) => [style, { opacity: pressed ? 0.75 : 1 }]}
-              onPress={() => edit(id)}
-            >
-              {print}
-            </Pressable>
-          );
-        })}
+            ) : (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityLabel={(photo ? 'Edit photo' : 'Add photo') + ' · ' + text}
+                style={({ pressed }) => [style, { opacity: pressed ? 0.75 : 1 }]}
+                onPress={() => onFind(id)}
+              >
+                {print}
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
+      {confirmPhoto}
       {book && chapter.message ? (
         <View style={chapter.canOpen && chapter.openedAt ? layout.printNote : layout.emptyNote}>
           <Note large>{chapter.message}</Note>
@@ -339,10 +353,14 @@ export function Memories({
   chapter,
   id,
   book,
+  find,
+  onFind,
+  onFinish,
 }: Props & { id: Exclude<AdventureChapter, 'white-rock' | 'dinner'> }) {
   const c = useColors();
   const stack = useStacked();
-  if (id === 'granville') return <Hunt sync={sync} chapter={chapter} book={book} />;
+  if (id === 'granville')
+    return <Hunt sync={sync} chapter={chapter} book={book} find={find} onFind={onFind} />;
   const target = { chapter: id, slot: 'memory' };
   const current = saved(chapter, 'memory'),
     robson = id === 'robson',
@@ -402,7 +420,7 @@ export function Memories({
       title={
         robson ? 'Our rink photo' : id === 'head-spa' ? 'A moment to ourselves' : 'At the gallery'
       }
-      note={<Note large={robson && !book}>{chapter.message}</Note>}
+      note={<Note large={!book}>{chapter.message}</Note>}
       sync={sync}
       target={target}
       comparison={comparison}
@@ -410,7 +428,13 @@ export function Memories({
       action={
         canAnswer
           ? (hasPhoto) => (
-              <Attest sync={sync} target={target} hasPhoto={hasPhoto} answered={false} />
+              <Attest
+                sync={sync}
+                target={target}
+                hasPhoto={hasPhoto}
+                answered={false}
+                onFinish={onFinish}
+              />
             )
           : undefined
       }

@@ -71,7 +71,8 @@ const sheet = StyleSheet.create({
     gap: 10,
     padding: 24,
     paddingVertical: 20,
-    minHeight: 253,
+    marginTop: -24,
+    minHeight: 221,
     justifyContent: 'space-between',
   },
   list: { padding: 24, paddingTop: 16, gap: 8 },
@@ -197,6 +198,7 @@ export function Stops({ chapters, open, list, showList, selected, select }: Prop
         </View>
         <MapView
           style={sheet.map}
+          mapPadding={{ top: 0, left: 0, right: 0, bottom: 24 }}
           initialRegion={{
             latitude: center(lat),
             longitude: center(lng),
@@ -262,8 +264,8 @@ export function Stops({ chapters, open, list, showList, selected, select }: Prop
         </MapView>
       </View>
       <View style={[sheet.panel, { backgroundColor: c.surface }]}>
-        <Heading>{titles[id]}</Heading>
-        <Copy>{hints[id]}</Copy>
+        <Heading large>{titles[id]}</Heading>
+        <Copy style={styles.personal}>{hints[id]}</Copy>
         <Button title="View chapter" variant="primary" onPress={() => open(id)} />
       </View>
     </MapFallback>

@@ -248,19 +248,15 @@ export async function upload(
   return data;
 }
 
-export async function editPhoto(
-  run: Discovery,
-  photo: Pick<AdventurePhoto, 'id' | 'version'>,
-  caption: string | null
-) {
+export async function removePhoto(run: Discovery, photo: Pick<AdventurePhoto, 'id' | 'version'>) {
   if (sharedBook(run)) throw new Denied();
   return checked(
     await supabase.rpc('adventure_edit_photo', {
       ...target(run),
       p_id: photo.id,
       p_version: photo.version,
-      p_caption: caption,
-      p_remove: caption === null,
+      p_caption: null,
+      p_remove: true,
     })
   );
 }

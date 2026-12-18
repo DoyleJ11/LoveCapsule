@@ -1,20 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Image, Pressable, TextInput, View } from 'react-native';
+import { Alert, Image, View } from 'react-native';
 
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
-import { Conflict, Denied, editPhoto, sharedBook, sign } from './api';
-import {
-  Button,
-  Copy,
-  Heading,
-  Label,
-  Pair,
-  Notice,
-  styles,
-  useColors,
-  useStacked,
-  Glyph,
-} from './cards';
+import { Conflict, Denied, removePhoto, sharedBook, sign } from './api';
+import { Button, Copy, Heading, Pair, Notice, styles, useColors, useStacked, Glyph } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
 import { usePending, type Sync } from './usePending';
 
@@ -93,9 +82,9 @@ function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoPro
   );
 }
 
-type PhotoEdit = Pick<AdventurePhoto, 'id' | 'version'> & {
-  caption: string | null;
-};
+// Older removal requests used a null caption. A text edit must never become a deletion.
+type PhotoRemoval = Pick<AdventurePhoto, 'id' | 'version'> &
+  ({ remove: true } | { caption: string | null });
 
 function KeptPhoto({
   sync,
@@ -110,27 +99,17 @@ function KeptPhoto({
   photo: AdventurePhoto;
   disabled: boolean;
   label?: string;
-  submit: (edit: PhotoEdit, stored: () => void) => Promise<void>;
+  submit: (edit: PhotoRemoval) => Promise<void>;
 }) {
-  const colors = useColors();
-  const [input, setInput] = useState<{ text: string; version: number }>();
   const [removing, review] = useState<number>();
-  const caption = input?.text ?? photo.caption;
-  const stale = !!input && input.version !== photo.version;
-  function edit(value: string | null) {
-    if (disabled || stale) return;
-    void submit({ id: photo.id, version: photo.version, caption: value }, () =>
-      setInput(undefined)
-    );
-  }
   if (removing !== undefined)
     return (
       <View style={styles.middle}>
         <PrivatePhoto sync={sync} label={label ?? 'Selected photo'} id={photo.id} />
         <Heading center>Remove this photo?</Heading>
         <Copy center>
-          This removes the scrapbook copy and caption for both of you. The photo in your phone’s
-          library stays there.
+          This removes the scrapbook copy for both of you. The photo in your phone’s library stays
+          there.
         </Copy>
         {removing !== photo.version ? (
           <Notice warning>The photo changed. Cancel and review the latest version.</Notice>
@@ -139,9 +118,9 @@ function KeptPhoto({
           variant="destructive"
           title="Remove from scrapbook"
           icon="trash"
-          disabled={disabled || stale || removing !== photo.version}
+          disabled={disabled || removing !== photo.version}
           onPress={() => {
-            edit(null);
+            void submit({ id: photo.id, version: photo.version, remove: true });
             review(undefined);
           }}
         />
@@ -150,59 +129,13 @@ function KeptPhoto({
     );
   return (
     <View style={styles.group}>
-      {label && !stale ? (
-        <PrivatePhoto sync={sync} id={photo.id} height={215} label={label} />
-      ) : null}
-      <Label>Caption</Label>
-      <TextInput
-        value={caption}
-        onChangeText={(text) =>
-          setInput(
-            text === photo.caption ? undefined : { text, version: input?.version ?? photo.version }
-          )
-        }
-        maxLength={500}
-        multiline
-        editable={!disabled && !stale}
-        accessibilityLabel="Photo caption"
-        placeholder="Add a caption"
-        placeholderTextColor={colors.textMuted}
-        scrollEnabled={false}
-        style={[
-          styles.input,
-          {
-            backgroundColor: colors.surface,
-            color: colors.text,
-            borderColor: colors.border,
-          },
-        ]}
-      />
-      {stale ? (
-        <>
-          <Heading>A newer caption arrived</Heading>
-          <Notice warning>
-            Caption changed elsewhere. Latest caption: {photo.caption || 'None'}
-          </Notice>
-          <Label>Your edit on this phone</Label>
-          <Copy>{caption || 'None'}</Copy>
-          <Button title="Use latest caption" onPress={() => setInput(undefined)} />
-        </>
-      ) : (
-        <>
-          <Button
-            variant="primary"
-            title="Save caption"
-            disabled={disabled || caption === photo.caption}
-            onPress={() => edit(caption)}
-          />
-          {tools}
-        </>
-      )}
+      {label ? <PrivatePhoto sync={sync} id={photo.id} height={260} label={label} /> : null}
+      {tools}
       <Button
-        quiet
+        variant="destructive"
         icon="trash"
         title="Remove photo"
-        disabled={disabled || stale}
+        disabled={disabled}
         onPress={() => review(photo.version)}
       />
     </View>
@@ -218,7 +151,7 @@ type CardProps = {
   inline?: boolean;
   note?: ReactNode;
   action?: (hasPhoto: boolean) => ReactNode;
-  onContinue?: () => void;
+  centerStep?: boolean;
 };
 
 export function PhotoCard(props: CardProps) {
@@ -228,20 +161,17 @@ export function PhotoCard(props: CardProps) {
   return (
     <View style={styles.group}>
       {comparison}
-      {saved ? (
-        <>
-          {!comparison ? (
-            <PrivatePhoto
-              sync={sync}
-              id={saved.id}
-              label={title}
-              height={target.chapter === 'dinner' ? 164 : 280}
-            />
-          ) : null}
-          {saved.caption ? <Copy>{saved.caption}</Copy> : null}
-        </>
-      ) : !comparison ? (
-        <EmptyPhoto label="No saved photo yet" />
+      {!comparison ? (
+        saved ? (
+          <PrivatePhoto
+            sync={sync}
+            id={saved.id}
+            label={title}
+            height={target.chapter === 'dinner' ? 164 : 280}
+          />
+        ) : (
+          <EmptyPhoto label="No saved photo yet" />
+        )
       ) : null}
       {note}
     </View>
@@ -277,28 +207,6 @@ export function EmptyPhoto({
     </View>
   );
 }
-function DinnerCaption({ caption, onEdit }: { caption: string; onEdit: () => void }) {
-  const colors = useColors();
-  const stack = useStacked();
-  return (
-    <View style={styles.dinnerCaption}>
-      <Pressable
-        onPress={onEdit}
-        accessibilityRole="button"
-        accessibilityLabel="Edit photo"
-        style={[styles.dinnerEdit, !stack && styles.dinnerAction]}
-      >
-        <Glyph name="pencil" size={13} />
-        <Copy style={{ ...styles.dinnerEditText, color: colors.link }}>Edit photo</Copy>
-      </Pressable>
-      {caption ? (
-        <Copy muted center style={stack ? styles.flex : styles.dinnerCaptionText}>
-          {caption}
-        </Copy>
-      ) : null}
-    </View>
-  );
-}
 function EditablePhoto({
   sync,
   photos = [],
@@ -308,7 +216,7 @@ function EditablePhoto({
   inline,
   note,
   action,
-  onContinue,
+  centerStep,
 }: CardProps) {
   const current = photos.find((p) => p.status === 'current' && p.slot === target.slot);
   const [expanded, expand] = useState(false);
@@ -323,20 +231,13 @@ function EditablePhoto({
   const session = useRef<AbortController | null>(null);
   // Keep White Rock's existing on-device path across upgrades.
   const scope = target.slot === 'memory' ? sync.scope : sync.scope + '.' + target.slot;
-  const change = usePending<PhotoEdit>({ ...sync, scope }, 'edit', (edit) =>
-    editPhoto(sync.run, edit, edit.caption)
+  const change = usePending<PhotoRemoval>({ ...sync, scope }, 'edit', (edit) =>
+    removePhoto(sync.run, edit)
   );
   const edit = change.pending;
-  const matches = edit && current?.id === edit.id && current.version === edit.version;
-  // A lost response or force quit can leave an edit whose effect is already
-  // visible. Never apply it to a replacement or rebase it to a newer version.
-  const confirmed =
-    edit &&
-    (edit.caption === null
-      ? !current
-      : current?.id === edit.id &&
-        current.version > edit.version &&
-        current.caption === edit.caption);
+  const removal = edit && ('remove' in edit ? edit.remove === true : edit.caption === null);
+  const matches = removal && current?.id === edit.id && current.version === edit.version;
+  const confirmed = removal && !current;
   const { busy: changing, discard: clearChange } = change;
   useEffect(() => {
     if (confirmed && !changing) void clearChange();
@@ -438,7 +339,7 @@ function EditablePhoto({
       <Button
         style={stack ? undefined : styles.half}
         icon="image"
-        title={current ? 'Choose replacement' : 'Choose photo'}
+        title={current ? 'Choose image' : 'Choose photo'}
         disabled={busy || editing}
         onPress={() => save('library')}
       />
@@ -446,34 +347,24 @@ function EditablePhoto({
   );
   const editor = expanded || inline || !!edit || !!draft;
   const dinner = target.chapter === 'dinner';
-  const photoStep = !!onContinue && !current && !editor;
-  const message = note ? (
-    <View style={paired && action ? styles.rinkNote : styles.middle}>{note}</View>
-  ) : null;
+  const photoStep = !!centerStep && !current && !editor;
+  const message =
+    note && (!editor || !current) ? (
+      <View style={action ? styles.activityNote : styles.middle}>{note}</View>
+    ) : null;
   return (
     <View style={dinner ? styles.group : photoStep ? styles.photoStep : styles.story}>
       {!draft && !edit ? comparison : null}
       {target.chapter === 'white-rock' && !current ? (
         <Heading small={!photoStep}>{title}</Heading>
       ) : null}
-      {current && !editor ? (
-        <>
-          {!paired ? (
-            <PrivatePhoto
-              sync={sync}
-              label={title}
-              id={current.id}
-              height={target.chapter === 'dinner' ? 164 : 280}
-            />
-          ) : null}
-          {dinner ? (
-            <DinnerCaption caption={current.caption} onEdit={() => expand(true)} />
-          ) : current.caption ? (
-            <Copy center muted>
-              {current.caption}
-            </Copy>
-          ) : null}
-        </>
+      {current && !editor && !paired ? (
+        <PrivatePhoto
+          sync={sync}
+          label={title}
+          id={current.id}
+          height={target.chapter === 'dinner' ? 164 : 280}
+        />
       ) : null}
       {current && editor && !draft && !edit ? (
         <KeptPhoto
@@ -495,7 +386,6 @@ function EditablePhoto({
               id={current.id}
             />
             <Copy muted>Saved copy</Copy>
-            <Copy>{current.caption}</Copy>
           </View>
           <View style={stack ? styles.group : styles.half}>
             {sync.visible !== false ? (
@@ -509,11 +399,10 @@ function EditablePhoto({
           </View>
         </Pair>
       ) : null}
-      {current && !editor ? message : null}
       {expanded && !inline && !draft && !edit && current ? (
         <Button quiet title="Close editor" onPress={() => expand(false)} />
       ) : null}
-      {current && !editor && !dinner ? (
+      {current && !editor ? (
         <Button
           title="Edit photo"
           quiet
@@ -533,16 +422,11 @@ function EditablePhoto({
       ) : null}
       {edit && !confirmed ? (
         <>
-          {current ? (
-            <>
-              <PrivatePhoto sync={sync} id={current.id} label={title} />
-              <Copy>Latest caption: {current.caption || 'None'}</Copy>
-            </>
-          ) : null}
+          {current ? <PrivatePhoto sync={sync} id={current.id} label={title} /> : null}
           <Copy>
-            {edit.caption === null
+            {removal
               ? 'Removal requested on this phone.'
-              : 'Caption on this phone: ' + (edit.caption || 'None')}
+              : 'An earlier edit can no longer be applied.'}
           </Copy>
           {matches ? (
             <Button
@@ -550,9 +434,9 @@ function EditablePhoto({
               loading={change.busy}
               onPress={() => change.submit(edit)}
             />
-          ) : (
+          ) : removal ? (
             <Copy>The scrapbook has changed. Check the latest photo before continuing.</Copy>
-          )}
+          ) : null}
           <Button title="Keep latest photo" disabled={change.busy} onPress={change.discard} />
         </>
       ) : null}
@@ -630,24 +514,11 @@ function EditablePhoto({
           {!pending && !paired ? (
             <EmptyPhoto label="Add photo" height={target.chapter === 'dinner' ? 164 : 248} />
           ) : null}
-          {message}
-          {!pending ? (
-            photoStep ? (
-              captureButtons
-            ) : (
-              <View style={styles.bottom}>{captureButtons}</View>
-            )
-          ) : null}
+          {!pending ? captureButtons : null}
         </>
       ) : null}
-      {action ? (
-        <View style={current && !editor ? styles.bottom : styles.group}>
-          {action(!!current || !!draft)}
-        </View>
-      ) : null}
-      {onContinue && !current ? (
-        <Button quiet title="Continue without photo" onPress={onContinue} />
-      ) : null}
+      {message}
+      {action?.(!!current)}
     </View>
   );
 }

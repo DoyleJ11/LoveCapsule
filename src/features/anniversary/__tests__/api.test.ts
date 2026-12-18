@@ -10,7 +10,7 @@ import {
   recover,
   upload,
   sign,
-  editPhoto,
+  removePhoto,
 } from '../api';
 
 jest.mock('expo-location', () => ({
@@ -178,27 +178,16 @@ it('distinguishes expired authentication and rejected access from an offline ret
   await expect(sign(preview, 'clip')).rejects.toThrow('Media unavailable');
 });
 
-it('checks version and exact photo for caption edits and removal', async () => {
+it('removes only the exact photo and version without sending a caption update', async () => {
   rpc.mockResolvedValue(result({ version: 2 }));
-  const photo = {
-    id: 'prior',
-    version: 3,
-    status: 'current' as const,
-    slot: 'memory',
-    request: 'op',
-    caption: '',
-    committedAt: 'now',
-  };
-  for (const value of ['caption', null]) {
-    await editPhoto(preview, photo, value);
-    expect(rpc).toHaveBeenLastCalledWith('adventure_edit_photo', {
-      ...scope,
-      p_id: 'prior',
-      p_version: 3,
-      p_caption: value,
-      p_remove: value === null,
-    });
-  }
+  await removePhoto(preview, { id: 'prior', version: 3 });
+  expect(rpc).toHaveBeenLastCalledWith('adventure_edit_photo', {
+    ...scope,
+    p_id: 'prior',
+    p_version: 3,
+    p_caption: null,
+    p_remove: true,
+  });
 });
 it('renews only from the authorized endpoint and rejects unrelated origins or overlong grants', async () => {
   const valid = { url: link, expiresIn: 300 };
@@ -313,9 +302,7 @@ it('uses dedicated read-only access for the discovered live organizer and denies
   });
   await expect(read(organizer)).rejects.toBeInstanceOf(Denied);
   await expect(upload(organizer, pier, draft, bytes, 'digest')).rejects.toBeInstanceOf(Denied);
-  await expect(editPhoto(organizer, { id: 'photo', version: 1 }, null)).rejects.toBeInstanceOf(
-    Denied
-  );
+  await expect(removePhoto(organizer, { id: 'photo', version: 1 })).rejects.toBeInstanceOf(Denied);
   expect(rpc).toHaveBeenCalledTimes(2);
   invoke.mockResolvedValueOnce(result({ url: link, expiresIn: 300 }));
   await sign(organizer, 'photo');

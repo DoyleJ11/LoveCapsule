@@ -42,13 +42,13 @@ export function memoryTime(at: string) {
 }
 
 export function Letter({ text, compact }: { text: string; compact: boolean }) {
-  const manuscript = { fontSize: 18, lineHeight: 29 };
+  const manuscript = { fontSize: 18, lineHeight: 27 };
   const c = useColors();
   const paper = {
     backgroundColor: c.surface,
-    padding: compact ? 22 : 28,
+    padding: 22,
     borderRadius: 16,
-    gap: compact ? 18 : 24,
+    gap: compact ? 18 : 16,
   };
   const lines = text.split(/\n+/).filter((s) => s.trim());
   return (
@@ -147,17 +147,24 @@ export function MemoryHeader({
   );
 }
 export function QuizMemory({ chapter, shared }: { chapter: AdventureVisit; shared: boolean }) {
+  const colors = useColors();
   const saved = (chapter.questions ?? []).filter((q) =>
     Object.prototype.hasOwnProperty.call(chapter.responses ?? {}, q.id)
   );
   return (
     <Card>
       {!saved.length ? <Copy muted>No answers saved.</Copy> : null}
-      {saved.map((q) => {
+      {saved.map((q, i) => {
         const option = q.options.find((o) => o.id === chapter.responses?.[q.id]);
         return (
-          <View key={q.id} style={styles.question}>
-            <Copy>{q.text}</Copy>
+          <View
+            key={q.id}
+            style={[
+              styles.question,
+              i > 0 && [styles.questionDivider, { borderTopColor: colors.border }],
+            ]}
+          >
+            <Copy style={styles.quizAnswer}>{q.text}</Copy>
             <Copy muted>
               {shared ? 'Saved choice' : 'Your choice'} · {option?.text ?? 'Answer unavailable'}
             </Copy>

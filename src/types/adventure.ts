@@ -17,7 +17,6 @@ export type AdventurePhoto = {
   slot: string;
   status: 'current' | 'pending';
   version: number;
-  caption: string;
   request?: string; // Never returned in the shared read-only scrapbook.
   committedAt: string | null;
 };
