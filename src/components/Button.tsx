@@ -17,6 +17,7 @@ type Props = Omit<PressableProps, 'children' | 'style'> & {
   variant?: 'primary' | 'secondary' | 'destructive';
   loading?: boolean;
   icon?: ComponentProps<typeof FontAwesome>['name'];
+  labelColor?: string;
   compact?: boolean;
   style?: StyleProp<ViewStyle>;
 };
@@ -28,6 +29,7 @@ export function Button({
   disabled = false,
   icon,
   compact = false,
+  labelColor,
   style,
   accessibilityLabel,
   accessibilityState,
@@ -35,7 +37,7 @@ export function Button({
 }: Props) {
   const colors = Colors[useColorScheme() ?? 'light'];
   const filled = variant !== 'secondary';
-  const foreground = filled ? colors.onAction : colors.text;
+  const foreground = labelColor ?? (filled ? colors.onAction : colors.text);
   const backgroundColor =
     variant === 'primary'
       ? colors.primaryAction
@@ -61,11 +63,15 @@ export function Button({
       {loading ? (
         <ActivityIndicator color={foreground} />
       ) : icon ? (
-        <FontAwesome name={icon} size={16} color={foreground} />
+        <FontAwesome accessible={false} name={icon} size={16} color={foreground} />
       ) : null}
       <Text
-        maxFontSizeMultiplier={compact ? 1.4 : undefined}
-        style={[styles.label, { color: foreground }]}
+        maxFontSizeMultiplier={compact && !labelColor ? 1.4 : undefined}
+        style={[
+          styles.label,
+          labelColor && (compact ? styles.link : styles.action),
+          { color: foreground },
+        ]}
       >
         {title}
       </Text>
@@ -126,6 +132,8 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   compact: { paddingHorizontal: 12, paddingVertical: Spacing.sm },
+  link: { fontSize: 14, lineHeight: 20 },
+  action: { fontSize: 16, lineHeight: 22 },
   label: { fontSize: FontSize.sm, fontWeight: '600', textAlign: 'center', flexShrink: 1 },
   disabled: { opacity: 0.55 },
   pressed: { opacity: 0.75 },

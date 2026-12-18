@@ -18,7 +18,8 @@
     "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test",
     "prepare": "husky",
     "routes:generate": "node scripts/generate-routes.cjs",
-    "test:edge": "deno check supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts && deno test supabase/functions/maintenance/tests",
+    "test:provision": "node --test scripts/provision-anniversary.test.cjs",
+    "test:edge": "deno check supabase/functions/adventure-media/index.ts supabase/functions/check-anniversary/index.ts supabase/functions/maintenance/index.ts supabase/functions/notify-partner/index.ts && deno test supabase/functions/maintenance/tests supabase/functions/adventure-media",
     "types:database": "python3 scripts/generate_database_types.py"
   },
   "lint-staged": {
@@ -43,6 +44,7 @@
     "expo-audio": "~1.1.1",
     "expo-camera": "~17.0.10",
     "expo-constants": "~18.0.13",
+    "expo-crypto": "~15.0.8",
     "expo-dev-client": "~6.0.20",
     "expo-device": "~8.0.10",
     "expo-file-system": "~19.0.21",
@@ -57,6 +59,7 @@
     "expo-secure-store": "~15.0.8",
     "expo-splash-screen": "~31.0.13",
     "expo-status-bar": "~3.0.9",
+    "expo-video": "~3.0.15",
     "expo-web-browser": "~15.0.10",
     "react": "19.1.0",
     "react-dom": "19.1.0",

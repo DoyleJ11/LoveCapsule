@@ -321,11 +321,11 @@ export default function SettingsScreen() {
   const handleUnpair = () => {
     Alert.alert(
       'Unpair from Partner',
-      'Are you sure you want to unpair? This will permanently delete ALL diary entries, photos, and memories for BOTH you and your partner. Private file cleanup may continue in the background. This cannot be undone.',
+      'Unpairing permanently deletes the shared diary and its photos for both of you. You both lose access to any separate adventures. Those memories stay private until either account is deleted. File cleanup continues in the background.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Unpair & Delete All Data',
+          text: 'Unpair & Delete Diary',
           style: 'destructive',
           onPress: async () => {
             setUnpairingLoading(true);
@@ -392,7 +392,7 @@ export default function SettingsScreen() {
     if (!user || deletionBusy.current) return;
     Alert.alert(
       'Delete account?',
-      'This removes your account and the shared diary for both partners. Private file cleanup continues securely in the background. This cannot be undone.',
+      'This permanently removes your account, the shared diary and any shared adventures for both partners, including adventures from past pairings. Private file cleanup continues in the background. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {

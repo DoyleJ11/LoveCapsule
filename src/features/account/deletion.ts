@@ -1,6 +1,7 @@
 import { supabase } from '../../lib/supabase';
 import { encryptedStorage } from '../../lib/secure-storage';
 import { clearLocalDrafts } from '../entries/drafts';
+import { clearAdventureDrafts } from '../anniversary/drafts';
 import { Directory, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { uuid } from 'expo-modules-core';
@@ -48,6 +49,7 @@ export async function requestDeletion(
           ? new Directory(Paths.document, 'entry-drafts', user, target)
           : new Directory(Paths.document, 'entry-drafts', user);
       if (folder.exists) folder.delete();
+      await clearAdventureDrafts(user, kind === 'unpair' ? target : undefined);
     }
     return data;
   })();

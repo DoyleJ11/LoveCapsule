@@ -396,3 +396,7 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 [functions.maintenance]
 # Service job uses a separate strong x-worker-secret validated in the handler.
 verify_jwt = false
+
+[functions.adventure-media]
+# The handler also verifies the bearer with Auth and calls user-scoped RPCs.
+verify_jwt = true
