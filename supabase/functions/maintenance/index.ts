@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.93.3";
 import { handleMaintenance, type Job } from "./handler.ts";
+import { adventureObjectAbsent } from "./missing.ts";
 const admin = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -22,6 +23,9 @@ Deno.serve((req) =>
   handleMaintenance(req, Deno.env.get("MAINTENANCE_SECRET") ?? "", {
     prepare: async () => {
       await checked(admin.rpc("prepare_maintenance"));
+      // Allow deploying this worker before the additive migration.
+      const { error } = await admin.rpc("adventure_sweep");
+      if (error && error.code !== "PGRST202") throw error;
     },
     claim: async () =>
       await checked(admin.rpc("claim_maintenance", { p_limit: 3 })) as Job[],
@@ -36,7 +40,12 @@ Deno.serve((req) =>
         }),
       );
     },
-    referenced: async (path) => {
+    referenced: async (path, bucket) => {
+      if (bucket === "anniversary-media") {
+        return (await checked(
+          admin.rpc("adventure_referenced", { p_path: path }),
+        )) !== false;
+      }
       const values = await Promise.all([
         checked(
           admin.from("media").select("id").eq("storage_path", path).limit(1),
@@ -50,9 +59,10 @@ Deno.serve((req) =>
       ]);
       return values.some((rows) => (rows as unknown[]).length > 0);
     },
-    remove: async (path) => {
-      await checked(admin.storage.from("entry-media").remove([path]));
+    remove: async (path, bucket) => {
+      await checked(admin.storage.from(bucket).remove([path]));
     },
+    adventureAbsent: (path) => adventureObjectAbsent(admin, path),
     deleteUser: async (id) => {
       const { error } = await admin.auth.admin.deleteUser(id);
       if (error && error.code !== "user_not_found") throw error;
