@@ -1,5 +1,13 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo, Animated, AppState, RefreshControl, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  AppState,
+  Dimensions,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { Button } from '../cards';
 import { Journey } from '../Journey';
 import { useState } from 'react';
@@ -412,6 +420,42 @@ function chapterScreen(id: AdventureChapter, book = false, back = jest.fn()) {
 function setChapter(id: AdventureChapter, item: object, version = 2) {
   read.mockResolvedValue({ ...base, version, chapters: { [id]: item } });
 }
+it.each([
+  ['portrait', 900, 1600, unlocked],
+  ['square', 1000, 1000, revealed],
+  ['panorama', 1800, 600, revealed],
+] as const)(
+  'fits the whole %s dinner photo before and after loading',
+  async (_, width, height, chapter) => {
+    setChapter('dinner', { ...chapter, photos: [picture] });
+    const view = render(chapterScreen('dinner', true));
+    const image = await view.findByLabelText('Dinner together');
+    expect(image.props.resizeMode).toBe('contain');
+    fireEvent(image, 'load', { nativeEvent: { source: { width, height } } });
+    const fit = StyleSheet.flatten(image.props.style);
+    expect(fit.aspectRatio).toBeCloseTo(width / height);
+    expect(fit.maxHeight).toBeLessThan(Dimensions.get('window').height / 2);
+    expect(fit.maxWidth).toBeCloseTo((fit.maxHeight * width) / height);
+    expect(sign).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('shows the entire saved find in both the print and its editor', async () => {
+  setChapter('granville', {
+    ...arrived,
+    prompts: huntPrompts,
+    photos: [{ ...picture, slot: 'silos' }],
+  });
+  const view = render(chapterScreen('granville', true));
+  expect((await view.findByLabelText('Find 1')).props.resizeMode).toBe('contain');
+  fireEvent.press(view.getByRole('button', { name: 'Edit photo · Find 1' }));
+  await view.findByText('Retake photo');
+  const image = await view.findByLabelText('Find 1');
+  expect(image.props.resizeMode).toBe('contain');
+  fireEvent(image, 'load', { nativeEvent: { source: { width: 900, height: 1200 } } });
+  expect(image).toHaveStyle({ aspectRatio: 0.75 });
+});
+
 it('retries the exact removal across restart and protects a newer version', async () => {
   const edit = api.removePhoto as jest.Mock;
   edit.mockRejectedValueOnce(new Error('offline'));
@@ -574,6 +618,7 @@ it('shows only saved hunt thumbnails and distinguishes a completed find from an 
   const view = render(chapterScreen('granville'));
   const image = await view.findByLabelText('Find 1');
   expect(image.props.source.uri).toBe('sample');
+  expect(image.props.resizeMode).toBe('contain');
   expect(sign).toHaveBeenCalledTimes(1);
   expect(sign).toHaveBeenCalledWith(one, 'new', expect.any(AbortSignal));
   expect(view.getByRole('button', { name: 'Find 1, Done · Photo saved' })).toBeTruthy();
@@ -803,7 +848,7 @@ it('shows the private original and recreation together, preserving the previous 
   (capture as jest.Mock).mockResolvedValueOnce({ ...local, replaces: picture.id, version: 0 });
   (sendPhoto as jest.Mock).mockRejectedValueOnce(new Error('lost'));
   const view = render(chapterScreen('robson', true));
-  await view.findByLabelText('The original fixture');
+  expect((await view.findByLabelText('The original fixture')).props.resizeMode).toBe('contain');
   await view.findByLabelText('Our new rink photo');
   expect(sign).toHaveBeenCalledWith(one, 'old', expect.any(AbortSignal));
   expect(sign).toHaveBeenCalledWith(one, 'new', expect.any(AbortSignal));
@@ -811,7 +856,7 @@ it('shows the private original and recreation together, preserving the previous 
   fireEvent.press(view.getByText('Retake photo'));
   await view.findByText('Retry upload');
   await view.findByLabelText('Our new rink photo');
-  expect(view.getByLabelText('Local photo draft')).toBeTruthy();
+  expect(view.getByLabelText('Local photo draft').props.resizeMode).toBe('contain');
   expect(view.queryByLabelText('The original fixture')).toBeNull();
   expect(view.queryByText('Saved caption')).toBeNull();
   expect(capture).toHaveBeenCalledWith('preview.actor.pair.event.one.robson', true, picture);
@@ -1040,7 +1085,7 @@ it('rechecks organizer private replay after expiry and clears the shared page on
     },
   });
   const view = render(sharedScreen('dinner'));
-  await view.findByLabelText('Dinner together');
+  expect((await view.findByLabelText('Dinner together')).props.resizeMode).toBe('contain');
   expect(view.getByText('For tonight')).toBeTruthy();
   expect(view.queryByText('Saved caption')).toBeNull();
   expect(view.queryByText('Remove photo')).toBeNull();

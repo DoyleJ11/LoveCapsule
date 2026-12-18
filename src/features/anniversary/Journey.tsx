@@ -370,6 +370,7 @@ export function Journey({ owner, run, chapterId, startInBook, open, back }: Prop
                       <Image
                         source={require('../../../assets/images/anniversary-pier.jpg')}
                         style={styles.pierImage}
+                        resizeMode="contain"
                         accessible={false}
                       />
                     </View>

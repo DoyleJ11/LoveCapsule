@@ -1,11 +1,38 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Image, View } from 'react-native';
+import { Alert, Image, type ImageProps, useWindowDimensions, View } from 'react-native';
 
 import type { AdventurePhoto, PhotoTarget } from '../../types/adventure';
 import { Conflict, Denied, removePhoto, sharedBook, sign } from './api';
 import { Button, Copy, Heading, Pair, Notice, styles, useColors, useStacked, Glyph } from './cards';
 import { type LocalPhoto, capture, restore, sendPhoto, stage } from './photo';
 import { usePending, type Sync } from './usePending';
+
+// Use the existing download to size the frame. The image stays fully visible
+// even before we know its dimensions, or if the decoder omits them.
+function PhotoImage({ style, ...props }: ImageProps) {
+  const { height } = useWindowDimensions();
+  const [ratio, setRatio] = useState(4 / 3);
+  const maxHeight = Math.min(height * 0.42, 430);
+  return (
+    <Image
+      {...props}
+      resizeMode="contain"
+      style={
+        style ?? [
+          styles.frame,
+          { alignSelf: 'center', aspectRatio: ratio, maxHeight, maxWidth: maxHeight * ratio },
+        ]
+      }
+      onLoad={
+        style
+          ? undefined
+          : ({ nativeEvent: { source } }) => {
+              if (source.width > 0 && source.height > 0) setRatio(source.width / source.height);
+            }
+      }
+    />
+  );
+}
 
 type PhotoProps = {
   thumbnail?: boolean;
@@ -58,7 +85,7 @@ function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoPro
           }}
         />
       ) : uri ? (
-        <Image
+        <PhotoImage
           accessibilityLabel={label}
           source={{
             uri,
@@ -70,9 +97,8 @@ function AuthorizedPhoto({ sync, id, label, height, print, thumbnail }: PhotoPro
               ? styles.huntThumbnail
               : height
                 ? [styles.frame, { height }, print && styles.printPhoto]
-                : styles.photo
+                : undefined
           }
-          resizeMode={thumbnail || height ? 'cover' : 'contain'}
           onError={() => setFailed(true)}
         />
       ) : (
@@ -129,7 +155,7 @@ function KeptPhoto({
     );
   return (
     <View style={styles.group}>
-      {label ? <PrivatePhoto sync={sync} id={photo.id} height={260} label={label} /> : null}
+      {label ? <PrivatePhoto sync={sync} id={photo.id} label={label} /> : null}
       {tools}
       <Button
         variant="destructive"
@@ -164,12 +190,7 @@ export function PhotoCard(props: CardProps) {
       {comparison}
       {!comparison ? (
         saved ? (
-          <PrivatePhoto
-            sync={sync}
-            id={saved.id}
-            label={title}
-            height={bookPhoto ? 340 : target.chapter === 'dinner' ? 164 : 280}
-          />
+          <PrivatePhoto sync={sync} id={saved.id} label={title} />
         ) : (
           <EmptyPhoto label="No saved photo yet" height={bookPhoto ? 300 : undefined} />
         )
@@ -374,12 +395,7 @@ function EditablePhoto({
         <Heading small={!photoStep}>{title}</Heading>
       ) : null}
       {current && !editor && !paired ? (
-        <PrivatePhoto
-          sync={sync}
-          label={title}
-          id={current.id}
-          height={bookPhoto ? 340 : target.chapter === 'dinner' ? 164 : 280}
-        />
+        <PrivatePhoto sync={sync} label={title} id={current.id} />
       ) : null}
       {current && editor && !draft && !edit ? (
         <KeptPhoto
@@ -404,10 +420,10 @@ function EditablePhoto({
           </View>
           <View style={stack ? styles.group : styles.half}>
             {sync.visible !== false ? (
-              <Image
+              <PhotoImage
                 accessibilityLabel="Local photo draft"
                 source={{ uri: draft.file.uri }}
-                style={styles.photo}
+                key={draft.file.uri}
               />
             ) : null}
             <Copy muted>New draft</Copy>
@@ -467,10 +483,9 @@ function EditablePhoto({
       {draft && !received ? (
         <View style={styles.group}>
           {!current && sync.visible !== false ? (
-            <Image
+            <PhotoImage
               source={{ uri: draft.file.uri }}
-              style={styles.photo}
-              resizeMode="contain"
+              key={draft.file.uri}
               accessibilityLabel="Local photo draft"
             />
           ) : null}
@@ -527,10 +542,7 @@ function EditablePhoto({
       ) : loaded && !received && !current ? (
         <>
           {!pending && !paired ? (
-            <EmptyPhoto
-              label="Add photo"
-              height={bookPhoto ? 300 : target.chapter === 'dinner' ? 164 : 248}
-            />
+            <EmptyPhoto label="Add photo" height={bookPhoto ? 300 : 248} />
           ) : null}
           {!pending ? captureButtons : null}
         </>

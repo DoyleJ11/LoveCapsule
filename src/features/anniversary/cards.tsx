@@ -553,7 +553,7 @@ export const styles = {
   spaNote: { paddingBottom: 20 },
   activityNote: { marginTop: 'auto', paddingTop: 16, paddingBottom: 8 },
   photoStep: { flexGrow: 1, justifyContent: 'center', gap: 18 },
-  editLink: { alignSelf: 'flex-start', paddingHorizontal: 0 },
+  editLink: { alignSelf: 'center', paddingHorizontal: 0 },
   printPhoto: { borderRadius: 3 },
   empty: {
     alignItems: 'center',
@@ -564,9 +564,8 @@ export const styles = {
   },
   arrivalTitle: { marginTop: 24 },
   arrivalText: { flexGrow: 1, justifyContent: 'flex-end', gap: 14, paddingBottom: 10 },
-  pier: { width: '100%', aspectRatio: 1.34, marginTop: 6 },
+  pier: { width: '100%', aspectRatio: 3 / 2, marginTop: 6 },
   pierImage: { width: '100%', height: '100%', borderRadius: 16 },
-  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: 16 },
   inverse: { color: 'white' },
   playerSpace: { minHeight: 280 },
   video: {

@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor, act } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NewEntryScreen from '../../../../app/(tabs)/entries/new';
 import { loadEditableEntry, saveEntry } from '../api';
+import { getSignedUrl } from '../../../lib/storage';
 import { draftKey } from '../drafts';
 
 // Native modules on the local macOS dependency tree can load slowly on a cold run.
@@ -64,6 +65,47 @@ it('shows Retry after an edit load failure and never exposes a saveable blank fo
   fireEvent.press(screen.getByText('Retry loading entry'));
   await waitFor(() => expect(loadEditableEntry).toHaveBeenCalledTimes(2));
   expect(saveEntry).not.toHaveBeenCalled();
+});
+it('fits both attached and unsaved images inside the diary thumbnails', async () => {
+  mockParams.entryId = 'existing';
+  const fields = {
+    title: 'Photos',
+    content_plain: '',
+    entry_date: '2026-12-17',
+    mood: null,
+    location_name: null,
+    location_lat: null,
+    location_lng: null,
+  };
+  (loadEditableEntry as jest.Mock).mockResolvedValueOnce({
+    entry: fields,
+    media: [{ id: 'saved', storage_path: 'photo.jpg', media_type: 'image' }],
+  });
+  (getSignedUrl as jest.Mock).mockResolvedValueOnce('signed-photo');
+  await AsyncStorage.setItem(
+    draftKey(mockUser.id, mockCouple.id, mockParams.entryId),
+    JSON.stringify({
+      version: 1,
+      userId: mockUser.id,
+      coupleId: mockCouple.id,
+      entryId: mockParams.entryId,
+      expectedUpdatedAt: null,
+      fields,
+      removeMediaIds: [],
+      pendingSave: null,
+      attachments: [
+        { id: 'new', media_type: 'image', uri: 'file:///draft.jpg', width: 900, height: 1600 },
+      ],
+    })
+  );
+  const screen = render(<NewEntryScreen />);
+  expect((await screen.findByLabelText('Attached photo 1')).props.resizeMode).toBe('contain');
+  expect(screen.getByLabelText('New photo 1').props.resizeMode).toBe('contain');
+  await act(async () => {
+    fireEvent.press(screen.getByLabelText('Remove new photo 1'));
+  });
+  expect(screen.queryByLabelText('New photo 1')).toBeNull();
+  expect(screen.getByLabelText('Attached photo 1')).toBeTruthy();
 });
 it('finishes draft restoration before accepting new typing', async () => {
   let release!: (raw: string | null) => void;

@@ -766,14 +766,18 @@ function EntryEditor() {
             {existingImages.map((img, index) => (
               <View key={img.id} style={styles.imageThumbContainer}>
                 {img.signedUrl && (
-                  <Image source={{ uri: img.signedUrl }} style={styles.imageThumb} />
+                  <Image
+                    accessibilityLabel={`Attached photo ${index + 1}`}
+                    source={{ uri: img.signedUrl }}
+                    style={styles.imageThumb}
+                    resizeMode="contain"
+                  />
                 )}
                 <IconButton
                   label={`Remove attached photo ${index + 1}`}
                   disabled={mediaControlsDisabled}
                   icon="times"
                   destructive
-                  style={styles.imageRemoveButton}
                   onPress={() => {
                     setExistingImages((prev) => prev.filter((i) => i.id !== img.id));
                     setImagesToDelete((prev) => [...prev, img]);
@@ -783,13 +787,17 @@ function EntryEditor() {
             ))}
             {pendingImages.map((asset, index) => (
               <View key={asset.draftId} style={styles.imageThumbContainer}>
-                <Image source={{ uri: asset.uri }} style={styles.imageThumb} />
+                <Image
+                  accessibilityLabel={`New photo ${index + 1}`}
+                  source={{ uri: asset.uri }}
+                  style={styles.imageThumb}
+                  resizeMode="contain"
+                />
                 <IconButton
                   label={`Remove new photo ${index + 1}`}
                   disabled={mediaControlsDisabled}
                   icon="times"
                   destructive
-                  style={styles.imageRemoveButton}
                   onPress={() => setPendingImages((prev) => prev.filter((_, i) => i !== index))}
                 />
               </View>
@@ -1082,17 +1090,14 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   imageThumbContainer: {
-    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
   },
   imageThumb: {
     width: 80,
     height: 80,
     borderRadius: BorderRadius.sm,
-  },
-  imageRemoveButton: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
   },
   contentInput: {
     fontSize: FontSize.md,

@@ -59,20 +59,6 @@ const layout = StyleSheet.create({
     justifyContent: 'center',
     paddingBottom: 20,
   },
-  inset: {
-    position: 'absolute',
-    right: 10,
-    bottom: 0,
-    width: 114,
-    borderRadius: 12,
-    padding: 6,
-    gap: 4,
-    shadowColor: '#261A0D',
-    shadowRadius: 9,
-    shadowOpacity: 0.14,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  mounted: { height: 315 },
   full: { width: '100%', gap: 6 },
 });
 function saved(chapter: AdventureVisit, slot: string) {
@@ -196,7 +182,7 @@ function SlotStatus({
 function Hunt({ sync, chapter, book, find, onFind }: Omit<Props, 'onFinish'>) {
   const { prompts = [], responses = {} } = chapter;
   const { height } = useWindowDimensions();
-  const printHeight = (height >= 900 ? 122 : 98) + (book ? 20 : 0);
+  const printHeight = Math.min(184, Math.round(height * 0.19));
   const colors = useColors();
   const count = prompts.filter((p) => responses[p.id]).length;
   const shared = sharedBook(sync.run),
@@ -350,7 +336,6 @@ export function Memories({
   onFind,
   onFinish,
 }: Props & { id: Exclude<AdventureChapter, 'white-rock' | 'dinner'> }) {
-  const c = useColors();
   const stack = useStacked();
   if (id === 'granville')
     return <Hunt sync={sync} chapter={chapter} book={book} find={find} onFind={onFind} />;
@@ -363,50 +348,32 @@ export function Memories({
     !!chapter.location &&
     chapter.activity !== 'skipped' &&
     chapter.activity !== 'completed';
-  const mounted = robson && book && !shared && !stack && current && chapter.original;
   const original = chapter.original ? (
     <PrivatePhoto
       sync={sync}
       id={chapter.original}
       label={chapter.originalDescription ?? 'Our original photo at the outdoor rink'}
-      height={mounted ? 90 : 221}
+      height={221}
     />
   ) : (
     <Copy muted>Check in to see the original.</Copy>
   );
   const now = current ? (
-    <PrivatePhoto
-      sync={sync}
-      id={current.id}
-      label="Our new rink photo"
-      height={mounted ? 290 : 221}
-    />
+    <PrivatePhoto sync={sync} id={current.id} label="Our new rink photo" height={221} />
   ) : (
     <EmptyPhoto height={221} label={shared ? 'No new photo yet.' : 'Add photo'} />
   );
   const comparison = robson ? (
-    mounted ? (
-      <View style={layout.mounted}>
-        {now}
-        <View style={[layout.inset, { backgroundColor: c.surface }]}>
-          {original}
-          <Copy center muted>
-            Then
-          </Copy>
-        </View>
+    <Pair>
+      <View style={stack ? styles.group : styles.half}>
+        {original}
+        <Copy center>Then</Copy>
       </View>
-    ) : (
-      <Pair>
-        <View style={stack ? styles.group : styles.half}>
-          {original}
-          <Copy center>Then</Copy>
-        </View>
-        <View style={stack ? styles.group : styles.half}>
-          {now}
-          <Copy center>Now</Copy>
-        </View>
-      </Pair>
-    )
+      <View style={stack ? styles.group : styles.half}>
+        {now}
+        <Copy center>Now</Copy>
+      </View>
+    </Pair>
   ) : null;
   return (
     <PhotoCard
