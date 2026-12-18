@@ -155,6 +155,26 @@ it('posts Begin just once, requires the refreshed status and hands off to the me
   expect(v.UNSAFE_getByType('MapView' as never).props.showsUserLocation).toBe(false);
 });
 
+it('reuses the warm native map with no interactive pins or location request before Begin', async () => {
+  const v = await intro();
+  const map = v.UNSAFE_getByType('MapView' as never);
+  expect(map.props.showsUserLocation).toBe(false);
+  expect(v.UNSAFE_queryAllByType('Marker' as never)).toHaveLength(0);
+  expect(v.queryByText('View chapter')).toBeNull();
+  const region = map.props.region;
+  fireEvent(map, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 393, height: 408 } } });
+  await act(async () => fireEvent(map, 'mapReady'));
+  expect(project).not.toHaveBeenCalled();
+  expect(visit).not.toHaveBeenCalled();
+  read.mockResolvedValue(started);
+  await act(async () => fireEvent.press(v.getByRole('button', begin)));
+  expect(v.UNSAFE_getByType('MapView' as never)).toBe(map);
+  expect(map.props.region).not.toEqual(region);
+  expect(v.UNSAFE_getAllByType('Marker' as never)).toHaveLength(6);
+  expect(project).toHaveBeenCalledWith({ latitude: 49, longitude: -123 });
+  expect(v.getByText('View chapter')).toBeTruthy();
+});
+
 it.each(['missing', 'invalid', 'outside', 'late'])(
   'keeps a usable map and list with %s projection',
   async (kind) => {

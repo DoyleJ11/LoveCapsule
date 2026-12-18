@@ -91,6 +91,7 @@ function Fade({
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       style={[
+        hidden && !fill && StyleSheet.absoluteFill,
         fill && styles.middle,
         { opacity },
         rise && {
@@ -209,98 +210,108 @@ export function FriendGift({
   ) : (
     <Button quiet title="Come back later" onPress={onLater} />
   );
-  if (stage === 'gift' || !reveal) {
-    return (
-      <>
-        <Label>{name}</Label>
-        <View style={[styles.middle, compact && giftStyle.tight]}>
-          {listen ? <GiftShake onShake={trigger} onAvailable={setShake} /> : null}
-          <Pressable
-            style={compact && giftStyle.short}
-            accessibilityRole="button"
-            accessibilityLabel={
-              retryRead ? 'Refresh message' : failed ? 'Retry opening gift' : 'Open gift'
-            }
-            accessibilityState={{ disabled, busy: waiting && busy }}
-            accessibilityElementsHidden={!!clip}
-            disabled={disabled}
-            onPress={retryRead ? onRefresh : trigger}
-          >
-            <GiftArt rock={rock} open={open} />
-          </Pressable>
-          <Animated.View
-            style={[
-              styles.group,
-              {
-                opacity:
-                  moving && !slow && !retryRead
-                    ? rock.interpolate({
-                        inputRange: [0, 60, 210],
-                        outputRange: [1, 0.88, 0],
-                        extrapolate: 'clamp',
-                      })
-                    : open.interpolate({
-                        inputRange: [0, 130],
-                        outputRange: [1, 0],
-                        extrapolate: 'clamp',
-                      }),
-              },
-            ]}
-            accessibilityElementsHidden={!!clip}
-            importantForAccessibility={clip ? 'no-hide-descendants' : 'auto'}
-          >
-            <View style={slow && moving && !retryRead && giftStyle.hidden}>
-              <Display center size={compact ? 28 : 32}>
-                A message for you
-              </Display>
-            </View>
-            <View style={giftStyle.instructions}>
-              {failed || retryRead ? (
-                <Notice warning>
-                  {retryRead
-                    ? 'Waiting for confirmation. Tap the gift to refresh.'
-                    : 'Couldn’t open your message. Tap the gift to retry.'}
-                </Notice>
-              ) : slow ? (
-                <Fade duration={160} animate={moving}>
-                  <Copy center>Opening your message…</Copy>
-                </Fade>
-              ) : (
-                <Copy center>
-                  {(requested ? usedShakeHint : listen && shake)
-                    ? 'Give your phone a gentle shake\nor tap the gift to open it.'
-                    : 'Tap the gift to open it'}
-                </Copy>
-              )}
-            </View>
-          </Animated.View>
-        </View>
-        {footer}
-      </>
-    );
-  }
+  const sealed = stage === 'gift' || !reveal;
+  const gift = sealed ? (
+    <>
+      <Label>{name}</Label>
+      <View style={[styles.middle, compact && giftStyle.tight]}>
+        {listen ? <GiftShake onShake={trigger} onAvailable={setShake} /> : null}
+        <Pressable
+          style={compact && giftStyle.short}
+          accessibilityRole="button"
+          accessibilityLabel={
+            retryRead ? 'Refresh message' : failed ? 'Retry opening gift' : 'Open gift'
+          }
+          accessibilityState={{ disabled, busy: waiting && busy }}
+          accessibilityElementsHidden={!!clip}
+          disabled={disabled}
+          onPress={retryRead ? onRefresh : trigger}
+        >
+          <GiftArt rock={rock} open={open} />
+        </Pressable>
+        <Animated.View
+          style={[
+            styles.group,
+            {
+              opacity:
+                moving && !slow && !retryRead
+                  ? rock.interpolate({
+                      inputRange: [0, 60, 210],
+                      outputRange: [1, 0.88, 0],
+                      extrapolate: 'clamp',
+                    })
+                  : open.interpolate({
+                      inputRange: [0, 130],
+                      outputRange: [1, 0],
+                      extrapolate: 'clamp',
+                    }),
+            },
+          ]}
+          accessibilityElementsHidden={!!clip}
+          importantForAccessibility={clip ? 'no-hide-descendants' : 'auto'}
+        >
+          <View style={slow && moving && !retryRead && giftStyle.hidden}>
+            <Display center size={compact ? 28 : 32}>
+              A message for you
+            </Display>
+          </View>
+          <View style={giftStyle.instructions}>
+            {failed || retryRead ? (
+              <Notice warning>
+                {retryRead
+                  ? 'Waiting for confirmation. Tap the gift to refresh.'
+                  : 'Couldn’t open your message. Tap the gift to retry.'}
+              </Notice>
+            ) : slow ? (
+              <Fade duration={160} animate={moving}>
+                <Copy center>Opening your message…</Copy>
+              </Fade>
+            ) : (
+              <Copy center>
+                {(requested ? usedShakeHint : listen && shake)
+                  ? 'Give your phone a gentle shake\nor tap the gift to open it.'
+                  : 'Tap the gift to open it'}
+              </Copy>
+            )}
+          </View>
+        </Animated.View>
+      </View>
+      {footer}
+    </>
+  ) : null;
   return (
     <>
-      <View style={styles.group}>
-        <Label>{name}</Label>
-        <Fade duration={790} animate={animating} rise>
-          <Display size={38}>
-            {reveal.sender ? 'From ' + reveal.sender : 'A message for you'}
-          </Display>
+      {gift}
+      {!sealed ? (
+        <View style={styles.group}>
+          <Label>{name}</Label>
+          <Fade duration={790} animate={animating} rise>
+            <Display size={38}>
+              {reveal.sender ? 'From ' + reveal.sender : 'A message for you'}
+            </Display>
+          </Fade>
+        </View>
+      ) : null}
+      {/* The server supplies this id only after Open. Buffer through the lid lift. */}
+      {reveal ? (
+        <Fade
+          duration={520}
+          animate={animating}
+          fill={!sealed}
+          hidden={sealed || stage === 'sender'}
+        >
+          <Player
+            key={reveal.id}
+            run={run}
+            id={reveal.id}
+            deny={deny}
+            preloadOnly={sealed}
+            start={false}
+            onEnd={() => setEnded(true)}
+          />
         </Fade>
-      </View>
-      {/* Warm the authorized source behind the sender without exposing controls. */}
-      <Fade duration={520} animate={animating} fill hidden={stage === 'sender'}>
-        <Player
-          key={reveal.id}
-          run={run}
-          id={reveal.id}
-          deny={deny}
-          start={false}
-          onEnd={() => setEnded(true)}
-        />
-      </Fade>
-      {animating ? (
+      ) : null}
+      {sealed ? null : animating ? (
         footer
       ) : ended || !requested ? (
         <Fade duration={350} animate={requested && ended && motion}>

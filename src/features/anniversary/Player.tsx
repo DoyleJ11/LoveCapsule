@@ -12,6 +12,7 @@ export function Player({
   start,
   onEnd,
   manual = false,
+  preloadOnly = false,
 }: {
   run: Discovery;
   id: string;
@@ -19,6 +20,7 @@ export function Player({
   start: boolean;
   onEnd?: () => void;
   manual?: boolean;
+  preloadOnly?: boolean;
 }) {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, retry] = useState(0);
@@ -27,6 +29,8 @@ export function Player({
   const [fullscreen, setFullscreen] = useState(false);
   const [control, setControl] = useState<'play' | 'replay' | 'native'>('play');
   const playing = useRef(false);
+  const hidden = useRef(preloadOnly);
+  const loadedAt = useRef(0);
   const completed = useRef(false);
   const end = useRef(onEnd);
   useLayoutEffect(() => {
@@ -73,10 +77,11 @@ export function Player({
         setPhase('failed');
       }
     });
-    // Renew a failed preload silently. Only resume a gift after an explicit Play.
+    // Keep one native player across the transition from preload to playback.
     async function load() {
       setPhase('loading');
       try {
+        loadedAt.current = Date.now();
         const uri = await sign(run, id, signal);
         if (signal.aborted) return;
         await player.replaceAsync({ uri, useCaching: false, contentType: 'progressive' });
@@ -85,8 +90,6 @@ export function Player({
         if (position.current > 0) player.currentTime = position.current;
         ready = true;
         setPhase('ready');
-        const resume = controlled ? playing.current : start || attempt > 0;
-        if (resume && AppState.currentState === 'active') player.play();
       } catch (e) {
         if (signal.aborted) return;
         if (e instanceof Denied) deny();
@@ -101,7 +104,28 @@ export function Player({
       error.remove();
       state.remove();
     };
-  }, [player, run, id, deny, start, attempt, controlled]);
+  }, [player, run, id, deny, attempt, controlled]);
+  useLayoutEffect(() => {
+    const wasHidden = hidden.current;
+    hidden.current = preloadOnly;
+    if (preloadOnly) {
+      if (!wasHidden) {
+        player.pause();
+        position.current = 0;
+        if (phase === 'ready') player.currentTime = 0;
+      }
+      return;
+    }
+    // A reader may spend longer than the five-minute grant on this page.
+    if (wasHidden && (phase === 'failed' || Date.now() - loadedAt.current > 240000)) {
+      setPhase('loading');
+      retry((n) => n + 1);
+      return;
+    }
+    if (phase !== 'ready' || AppState.currentState !== 'active') return;
+    if (controlled ? playing.current : start || attempt > 0) player.play();
+  }, [preloadOnly, start, controlled, player, phase, attempt]);
+  if (preloadOnly) return null;
   // AVKit owns dismissal and replay while fullscreen. Do not hide its
   // controls on an end notification before the inline view returns.
   const overlay = controlled && !fullscreen && control !== 'native';

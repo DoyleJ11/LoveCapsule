@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Button } from '../cards';
 import { Journey } from '../Journey';
+import { PhotoMemory, PhotoMemoryContext } from '../photoMemory';
 import { useState } from 'react';
 import type { AdventureChapter } from '../../../types/adventure';
 import * as api from '../api';
@@ -464,6 +465,92 @@ function chapterScreen(id: AdventureChapter, book = false, back = jest.fn()) {
 function setChapter(id: AdventureChapter, item: object, version = 2) {
   read.mockResolvedValue({ ...base, version, chapters: { [id]: item } });
 }
+it('warms only current photos for visited stops and uses them after a fresh chapter read', async () => {
+  const photos = new PhotoMemory();
+  const download = jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    blob: async () => ({ size: 42 }),
+  } as Response);
+  const create = URL.createObjectURL,
+    revoke = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:temporary');
+  URL.revokeObjectURL = jest.fn();
+  const robson = {
+    ...arrived,
+    order: 1,
+    original: 'original',
+    photos: [picture, { ...picture, id: 'draft', status: 'pending' }],
+  };
+  read.mockResolvedValue({ ...base, scrapbook: true, chapters: { robson, dinner: { order: 2 } } });
+  const view = render(
+    <View>
+      <PhotoMemoryContext.Provider value={photos}>
+        <Journey owner="actor.pair" run={one} open={jest.fn()} back={jest.fn()} />
+      </PhotoMemoryContext.Provider>
+    </View>
+  );
+  try {
+    await waitFor(() => expect(photos.get(one, 'new')).toBeDefined());
+    expect(sign.mock.calls.map(([, id]) => id)).toEqual(['original', 'new']);
+    expect(read.mock.calls.map(([, id]) => id)).toEqual([undefined, 'robson']);
+    expect(download).toHaveBeenCalledWith('sample', expect.objectContaining({ cache: 'no-store' }));
+    expect(photos.get({ ...one }, 'new')).toBeUndefined();
+    setChapter('robson', robson);
+    view.rerender(
+      <View>
+        <PhotoMemoryContext.Provider value={photos}>
+          <Journey
+            key="page"
+            owner="actor.pair"
+            run={one}
+            chapterId="robson"
+            startInBook
+            open={jest.fn()}
+            back={jest.fn()}
+          />
+        </PhotoMemoryContext.Provider>
+      </View>
+    );
+    const image = await view.findByLabelText('Our new rink photo');
+    expect(image.props.source.uri).toBe('blob:temporary');
+    expect(sign).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(3);
+    fireEvent(image, 'error');
+    await waitFor(() => expect(sign).toHaveBeenCalledTimes(3));
+    expect(view.getByLabelText('Our new rink photo').props.source.uri).toBe('sample');
+    photos.clear();
+    expect(photos.get(one, 'new')).toBeUndefined();
+  } finally {
+    view.unmount();
+    photos.clear();
+    download.mockRestore();
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = revoke;
+  }
+});
+it('cancels photo preparation on access loss and discards late results', async () => {
+  const photos = new PhotoMemory();
+  const controller = new AbortController();
+  let resolve!: (value: string) => void;
+  setChapter('robson', { ...arrived, original: 'original' });
+  sign.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  const warm = photos.warm(one, ['robson'], 1, controller);
+  await waitFor(() => expect(sign).toHaveBeenCalledTimes(1));
+  photos.clear();
+  resolve('late');
+  await warm;
+  expect(controller.signal.aborted).toBe(true);
+  expect(photos.get(one, 'original')).toBeUndefined();
+  read.mockRejectedValueOnce(new api.Denied());
+  const next = new AbortController();
+  await photos.warm(one, ['robson', 'dinner'], 2, next);
+  expect(next.signal.aborted).toBe(true);
+  expect(sign).toHaveBeenCalledTimes(1);
+});
 it.each([
   ['portrait', 900, 1600, unlocked],
   ['square', 1000, 1000, revealed],
@@ -618,6 +705,40 @@ it('aborts a stale media read and scrubs the chapter immediately on a rejected r
   expect(view.queryByDisplayValue('Saved caption')).toBeNull();
   expect(mockPlayer.play).not.toHaveBeenCalled();
 });
+it('buffers an opened scrapbook clip once and waits for Replay before playing', async () => {
+  setChapter('dinner', { ...revealed, photos: [] });
+  const view = render(chapterScreen('dinner', true));
+  const button = await view.findByText('Replay video');
+  await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1));
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(view.queryByText('Loading video…')).toBeNull();
+  fireEvent.press(button);
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  mockPlayer.currentTime = 12;
+  fireEvent.press(view.getByText('Back to scrapbook'));
+  expect(mockPlayer.pause).toHaveBeenCalled();
+  expect(mockPlayer.currentTime).toBe(0);
+  fireEvent.press(view.getByText('Replay video'));
+  await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(2));
+  expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1);
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+
+it('renews a stale buffered clip before replay', async () => {
+  setChapter('dinner', { ...revealed, photos: [] });
+  const view = render(chapterScreen('dinner', true));
+  const button = await view.findByText('Replay video');
+  await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1));
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300001);
+  try {
+    fireEvent.press(button);
+    await waitFor(() => expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(2));
+    expect(mockPlayer.play).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('renews after a player error at the last position, pauses on exit and ignores late playback', async () => {
   setChapter('dinner', { ...revealed, photos: [] });
   const view = render(chapterScreen('dinner', true));
@@ -638,7 +759,14 @@ it('renews after a player error at the last position, pauses on exit and ignores
     })
   );
   fireEvent.press(view.getByText('Back to scrapbook'));
-  fireEvent.press(view.getByText('Replay video'));
+  // Whether or not the reader had time to preload, exercise an in-flight renewal.
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300001);
+  try {
+    fireEvent.press(view.getByText('Replay video'));
+    expect(sign).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+  }
   mockPlayer.pause.mockClear();
   view.unmount();
   expect(mockPlayer.pause).toHaveBeenCalled();
@@ -1426,7 +1554,9 @@ it('latches shake and tap once, hides metadata and gates each beat on the author
     await act(async () => grant({ version: 3 }));
     act(() => jest.advanceTimersByTime(550));
     expect(renderedContent(v)).not.toContain('Someone special');
-    expect(sign).not.toHaveBeenCalled();
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(1);
+    expect(mockPlayer.play).not.toHaveBeenCalled();
     await act(async () => {
       jest.advanceTimersByTime(350);
     });
@@ -1443,6 +1573,7 @@ it('latches shake and tap once, hides metadata and gates each beat on the author
     });
     expect(v.queryByText('Skip animation')).toBeNull();
     expect(v.getByText('Continue without video')).toBeTruthy();
+    expect(sign).toHaveBeenCalledTimes(1);
     expect(mockPlayer.play).not.toHaveBeenCalled();
     expect(visit.mock.calls).toEqual([[one, 'art-gallery', { action: 'open' }]]);
     v.unmount();
